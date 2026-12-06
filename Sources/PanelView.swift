@@ -138,7 +138,18 @@ private struct WindowRow: View {
     }
 
     private var caption: String? {
-        let parts = [window.detail, window.resetsAt.map(resetText)].compactMap { $0 }
+        var parts: [String] = []
+        if let detail = window.detail { parts.append(detail) }
+        if let regen = window.regenAmount, let date = window.resetsAt {
+            let amount = percentText(regen)
+            if date.timeIntervalSinceNow <= 0 {
+                parts.append("Regens \(amount) now")
+            } else {
+                parts.append("Regens \(amount) in \(timeUntilText(date))")
+            }
+        } else if let date = window.resetsAt {
+            parts.append(resetText(date))
+        }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 }

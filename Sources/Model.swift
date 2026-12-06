@@ -7,6 +7,9 @@ struct UsageWindow: Identifiable, Sendable {
     /// Fraction of the allowance consumed, 0...1.
     let used: Double
     let resetsAt: Date?
+    /// Share of the allowance that comes back at `resetsAt`, for a provider that
+    /// regenerates in steps instead of emptying and starting over.
+    var regenAmount: Double? = nil
     /// Length of the window, needed to tell how far through it we are.
     var period: TimeInterval? = nil
     /// Amounts worth showing instead of a percentage, like "$25.50 of $100.00".
@@ -14,6 +17,9 @@ struct UsageWindow: Identifiable, Sendable {
 
     /// Whether the current average rate runs the allowance out before it resets.
     func pace(now: Date = Date()) -> Pace {
+        // A window that refills at its next mark is not racing a reset, so the
+        // average rate says nothing about running out.
+        guard regenAmount == nil else { return .unknown }
         guard let resetsAt, let period, period > 0, used > 0 else { return .unknown }
         let start = resetsAt.addingTimeInterval(-period)
         let elapsed = now.timeIntervalSince(start)

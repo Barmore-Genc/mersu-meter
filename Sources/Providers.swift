@@ -174,6 +174,9 @@ struct TokenProvider: UsageProvider {
                 label: label,
                 used: used,
                 resetsAt: timestamp(bucket["nextRegenAt"] ?? bucket["resetsAt"] ?? bucket["renewsAt"]),
+                // Synthetic hands back a few percent at a time instead of starting
+                // the week over, and says how much with the time it comes back.
+                regenAmount: number(bucket["nextRegenPercent"]).map { clamp01($0 / 100) },
                 period: period
             ))
         }

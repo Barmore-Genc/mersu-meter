@@ -15,6 +15,8 @@ Built for macOS 14 and later. Single Swift target, no dependencies.
 
 Any other provider can be added with a shell command that prints JSON, see [Custom providers](#custom-providers).
 
+Synthetic never resets its weekly allowance. It hands back a couple of percent at a time, and says how much and when in `nextRegenPercent` and `nextRegenAt`. Meter shows that as `Regens 2% in 3h 9m` instead of a reset, and leaves out the pace warning for it, since the average rate of a refilling window does not predict running out the way a reset does.
+
 ### Claude
 
 Meter asks Claude Code itself, so the numbers are the ones Claude Code got from Anthropic:

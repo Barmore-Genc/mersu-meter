@@ -95,13 +95,20 @@ func ageText(_ date: Date) -> String {
 func resetText(_ date: Date) -> String {
     let seconds = date.timeIntervalSinceNow
     if seconds <= 0 { return "reset due" }
-    if seconds < 3600 { return "resets in \(Int(seconds / 60))m" }
+    let stamp = timeUntilText(date)
+    return seconds < 86_400 ? "resets in \(stamp)" : "resets \(stamp)"
+}
+
+func timeUntilText(_ date: Date) -> String {
+    let seconds = date.timeIntervalSinceNow
+    if seconds <= 0 { return "no time at all" }
+    if seconds < 3600 { return "\(Int(seconds / 60))m" }
     if seconds < 86_400 {
-        return "resets in \(Int(seconds / 3600))h \(Int(seconds.truncatingRemainder(dividingBy: 3600) / 60))m"
+        return "\(Int(seconds / 3600))h \(Int(seconds.truncatingRemainder(dividingBy: 3600) / 60))m"
     }
     let formatter = DateFormatter()
     formatter.dateFormat = "EEE d MMM HH:mm"
-    return "resets \(formatter.string(from: date))"
+    return formatter.string(from: date)
 }
 
 func modificationDate(_ url: URL) -> Date? {
