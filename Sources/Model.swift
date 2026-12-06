@@ -1,0 +1,85 @@
+import Foundation
+
+struct UsageWindow: Identifiable, Sendable {
+    let id: String
+    let short: String
+    let label: String
+    /// Fraction of the allowance consumed, 0...1.
+    let used: Double
+    let resetsAt: Date?
+    /// Length of the window, needed to tell how far through it we are.
+    var period: TimeInterval? = nil
+    /// Amounts worth showing instead of a percentage, like "$25.50 of $100.00".
+    var detail: String?
+
+    /// Whether the current average rate runs the allowance out before it resets.
+    func pace(now: Date = Date()) -> Pace {
+        guard let resetsAt, let period, period > 0, used > 0 else { return .unknown }
+        let start = resetsAt.addingTimeInterval(-period)
+        let elapsed = now.timeIntervalSince(start)
+        let resetIn = resetsAt.timeIntervalSince(now)
+
+        // Too little of the window has passed for an average rate to mean anything.
+        guard elapsed >= 30 * 60, elapsed < period, resetIn > 0 else { return .unknown }
+
+        let rate = used / elapsed
+        let secondsLeft = max(0, 1 - used) / rate
+        return secondsLeft >= resetIn ? .lasting : .runningOut(secondsLeft)
+    }
+}
+
+enum Pace: Equatable, Sendable {
+    case unknown
+    case lasting
+    case runningOut(TimeInterval)
+}
+
+extension UsageWindow {
+    /// Red is for two cases only: the allowance is nearly gone, or the current
+    /// average rate runs it out before it resets.
+    var needsAttention: Bool {
+        if used >= 0.9 { return true }
+        if case .runningOut = pace() { return true }
+        return false
+    }
+}
+
+struct ProviderReading: Sendable {
+    var windows: [UsageWindow]
+    var capturedAt: Date?
+    var source: String?
+}
+
+struct ProviderState: Identifiable, Sendable {
+    let id: String
+    let name: String
+    var windows: [UsageWindow] = []
+    var capturedAt: Date?
+    var source: String?
+    var error: String?
+
+    static func load(_ provider: UsageProvider) async -> ProviderState {
+        do {
+            let reading = try await provider.load()
+            return ProviderState(
+                id: provider.id,
+                name: provider.name,
+                windows: reading.windows,
+                capturedAt: reading.capturedAt,
+                source: reading.source
+            )
+        } catch {
+            return ProviderState(id: provider.id, name: provider.name, error: error.localizedDescription)
+        }
+    }
+}
+
+enum MeterError: LocalizedError {
+    case noData(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .noData(let reason): return reason
+        }
+    }
+}

@@ -1,0 +1,138 @@
+import SwiftUI
+
+struct PanelView: View {
+    @ObservedObject var store: Store
+    var openSettings: () -> Void
+
+    private var warning: Color { Color(nsColor: store.warningColor) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if store.states.isEmpty {
+                Text("No providers configured.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
+
+            ForEach(store.states) { state in
+                ProviderBlock(state: state, warning: warning)
+            }
+
+            if let banner = store.banner {
+                Text(banner)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Divider()
+
+            HStack(spacing: 10) {
+                Text(store.lastRefresh.map { "Updated \(ageText($0))" } ?? "Updating…")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+
+                Spacer()
+
+                Button {
+                    store.refresh()
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .buttonStyle(.borderless)
+                .help("Refresh")
+
+                Button(action: openSettings) {
+                    Image(systemName: "gearshape")
+                }
+                .buttonStyle(.borderless)
+                .help("Settings")
+            }
+        }
+        .padding(16)
+        .frame(width: 320)
+    }
+}
+
+private struct ProviderBlock: View {
+    let state: ProviderState
+    let warning: Color
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(state.name)
+                    .font(.system(size: 13, weight: .semibold))
+                Spacer()
+                if let captured = state.capturedAt {
+                    Text(state.source.map { "\($0), \(ageText(captured))" } ?? ageText(captured))
+                        .font(.system(size: 10))
+                        .foregroundStyle(.tertiary)
+                }
+            }
+
+            if let error = state.error {
+                Text(error)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            ForEach(state.windows) { window in
+                WindowRow(window: window, warning: warning)
+            }
+        }
+    }
+}
+
+private struct WindowRow: View {
+    let window: UsageWindow
+    let warning: Color
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(window.label)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text(percentText(window.used))
+                    .font(.system(size: 11, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(window.needsAttention ? warning : .primary)
+            }
+
+            UsageBar(used: window.used, needsAttention: window.needsAttention, warning: warning)
+
+            if let caption {
+                Text(caption)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.tertiary)
+            }
+        }
+    }
+
+    private var caption: String? {
+        let parts = [window.detail, window.resetsAt.map(resetText)].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+}
+
+private struct UsageBar: View {
+    let used: Double
+    let needsAttention: Bool
+    let warning: Color
+
+    var body: some View {
+        GeometryReader { geometry in
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(Color.primary.opacity(0.12))
+                Capsule()
+                    .fill(needsAttention ? warning : Color.accentColor)
+                    .frame(width: max(2, geometry.size.width * min(max(used, 0), 1)))
+            }
+        }
+        .frame(height: 5)
+    }
+}
