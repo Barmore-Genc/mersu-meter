@@ -95,9 +95,8 @@ struct APICatalog {
     struct Spec: Identifiable, Sendable {
         let kind: String
         let name: String
-        let endpoint: String
-        let docs: String
-        let keyHint: String
+        let placeholder: String
+        var help: String? = nil
 
         var id: String { kind }
     }
@@ -106,24 +105,11 @@ struct APICatalog {
         Spec(
             kind: "opencode",
             name: "OpenCode Go",
-            endpoint: "https://opencode.ai/inference/go/v1/usage",
-            docs: "https://opencode.ai/docs/console/go",
-            keyHint: "API key from OpenCode Console"
+            placeholder: "oc_sk_...",
+            help: "Needs a service account API key with read-only permission."
         ),
-        Spec(
-            kind: "openrouter",
-            name: "OpenRouter",
-            endpoint: "https://openrouter.ai/api/v1/key",
-            docs: "https://openrouter.ai/settings/keys",
-            keyHint: "sk-or-v1-… key"
-        ),
-        Spec(
-            kind: "synthetic",
-            name: "Synthetic.new",
-            endpoint: "https://api.synthetic.new/v2/quotas",
-            docs: "https://dev.synthetic.new/docs/synthetic/quotas",
-            keyHint: "API key from synthetic.new"
-        ),
+        Spec(kind: "openrouter", name: "OpenRouter", placeholder: "sk-..."),
+        Spec(kind: "synthetic", name: "Synthetic.new", placeholder: "syn_..."),
     ]
 
     static func spec(for kind: String) -> Spec? {

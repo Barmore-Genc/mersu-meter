@@ -6,54 +6,79 @@ struct SettingsView: View {
     @State private var drafts: [String: String] = [:]
 
     var body: some View {
-        Form {
-            Section("Claude") {
-                ClaudeSection(store: store)
-            }
-
-            ForEach(APICatalog.all) { spec in
-                Section(spec.name) {
-                    KeyRow(spec: spec, store: store, draft: binding(for: spec.kind))
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                block("Claude") {
+                    ClaudeSection(store: store)
                 }
-            }
 
-            if store.states.count > 1 {
-                Section("Menu bar") {
-                    Picker("Shows", selection: Binding(
-                        get: { store.menuBarProviderID ?? store.states.first?.id ?? "" },
-                        set: { store.menuBarProviderID = $0 }
-                    )) {
-                        ForEach(store.states) { state in
-                            Text(state.name).tag(state.id)
+                ForEach(APICatalog.all) { spec in
+                    block(spec.name) {
+                        KeyRow(spec: spec, store: store, draft: binding(for: spec.kind))
+                    }
+                }
+
+                if store.states.count > 1 {
+                    block("Menu bar") {
+                        HStack {
+                            Text("Shows")
+                            Spacer()
+                            Picker("", selection: Binding(
+                                get: { store.menuBarProviderID ?? store.states.first?.id ?? "" },
+                                set: { store.menuBarProviderID = $0 }
+                            )) {
+                                ForEach(store.states) { state in
+                                    Text(state.name).tag(state.id)
+                                }
+                            }
+                            .labelsHidden()
+                            .pickerStyle(.menu)
+                            .fixedSize()
                         }
                     }
                 }
-            }
 
-            Section("Appearance") {
-                ColorPicker("Warning color", selection: Binding(
-                    get: { Color(nsColor: store.warningColor) },
-                    set: { store.warningColor = NSColor($0) }
-                ))
-            }
+                block("Appearance") {
+                    ColorPicker("Warning color", selection: Binding(
+                        get: { Color(nsColor: store.warningColor) },
+                        set: { store.warningColor = NSColor($0) }
+                    ))
+                }
 
-            Section("General") {
-                Toggle("Launch at login", isOn: Binding(
-                    get: { store.launchAtLoginEnabled },
-                    set: { _ in store.toggleLaunchAtLogin() }
-                ))
-            }
+                block("General") {
+                    Toggle("Launch at login", isOn: Binding(
+                        get: { store.launchAtLoginEnabled },
+                        set: { _ in store.toggleLaunchAtLogin() }
+                    ))
+                }
 
-            if let banner = store.banner {
-                Section {
+                if let banner = store.banner {
                     Text(banner)
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
+            .padding(18)
         }
-        .formStyle(.grouped)
-        .frame(width: 500, height: 560)
+        .frame(width: 460, height: 520)
+    }
+
+    private func block<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 6) {
+                content()
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(10)
+            .background(
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(Color.primary.opacity(0.06))
+            )
+        }
     }
 
     private func binding(for kind: String) -> Binding<String> {
@@ -68,7 +93,7 @@ private struct ClaudeSection: View {
     @ObservedObject var store: Store
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Circle()
                     .fill(store.signedIn == true ? Color.green : Color.secondary.opacity(0.4))
@@ -127,29 +152,26 @@ private struct KeyRow: View {
     @Binding var draft: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if store.hasToken(spec.kind) {
-                HStack {
-                    Text("Key saved")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.tertiary)
-                    Spacer()
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                SecureField(spec.placeholder, text: $draft)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit(save)
+                Button("Save", action: save)
+                    .font(.system(size: 11))
+                    .disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty)
+                if store.hasToken(spec.kind) {
                     Button("Remove") { store.clearToken(kind: spec.kind) }
                         .font(.system(size: 11))
                 }
             }
 
-            HStack(spacing: 6) {
-                SecureField(spec.keyHint, text: $draft)
-                    .textFieldStyle(.roundedBorder)
-                Button("Save") { save() }
-                    .font(.system(size: 11))
-                    .disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty)
+            if let help = spec.help {
+                Text(help)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-
-            Text(spec.endpoint)
-                .font(.system(size: 10, design: .monospaced))
-                .foregroundStyle(.tertiary)
         }
         .padding(.vertical, 2)
     }
