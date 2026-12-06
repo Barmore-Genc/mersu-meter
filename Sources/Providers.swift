@@ -113,7 +113,7 @@ struct APICatalog {
         Spec(
             kind: "opencode",
             name: "OpenCode Go",
-            endpoint: "https://opencode.ai/zen/go/v1/usage",
+            endpoint: "https://opencode.ai/inference/go/v1/usage",
             docs: "https://opencode.ai/docs/console/go",
             keyHint: "API key from OpenCode Console"
         ),
