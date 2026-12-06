@@ -3,7 +3,9 @@ import Foundation
 import ServiceManagement
 
 enum LaunchAtLogin {
-    static var isEnabled: Bool { SMAppService.mainApp.status == .enabled }
+    static var status: SMAppService.Status { SMAppService.mainApp.status }
+    static var isEnabled: Bool { status == .enabled }
+    static var needsApproval: Bool { status == .requiresApproval }
 
     static func set(_ enabled: Bool) throws {
         if enabled {
@@ -23,6 +25,8 @@ final class Store: ObservableObject {
     @Published private(set) var cliPath: String?
     @Published private(set) var signedIn: Bool?
     @Published private(set) var configuredKinds: Set<String> = []
+    @Published private(set) var launchAtLoginEnabled = LaunchAtLogin.isEnabled
+
     @Published var menuBarProviderID: String? = UserDefaults.standard.string(forKey: "menuBarProvider") {
         didSet {
             UserDefaults.standard.set(menuBarProviderID, forKey: "menuBarProvider")
@@ -80,8 +84,6 @@ final class Store: ObservableObject {
         }
         return title
     }
-
-    var launchAtLoginEnabled: Bool { LaunchAtLogin.isEnabled }
 
     func start() {
         _ = try? ClaudeLaunch.writeSettingsFile()
@@ -182,10 +184,23 @@ final class Store: ObservableObject {
 
     func toggleLaunchAtLogin() {
         do {
-            try LaunchAtLogin.set(!LaunchAtLogin.isEnabled)
+            try LaunchAtLogin.set(!launchAtLoginEnabled)
+            launchAtLoginEnabled = LaunchAtLogin.isEnabled
+            if LaunchAtLogin.needsApproval {
+                banner = "Allow Mersu Meter under System Settings > General > Login Items to finish turning this on."
+            } else if !launchAtLoginEnabled {
+                banner = "Mersu Meter no longer starts at login."
+            } else {
+                banner = nil
+            }
         } catch {
+            launchAtLoginEnabled = LaunchAtLogin.isEnabled
             banner = "Could not change the login item: \(error.localizedDescription)"
         }
+    }
+
+    func refreshLaunchAtLogin() {
+        launchAtLoginEnabled = LaunchAtLogin.isEnabled
     }
 
     func report(_ error: Error) {

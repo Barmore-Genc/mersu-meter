@@ -50,6 +50,7 @@ struct SettingsView: View {
                         get: { store.launchAtLoginEnabled },
                         set: { _ in store.toggleLaunchAtLogin() }
                     ))
+                    .onAppear { store.refreshLaunchAtLogin() }
                 }
 
                 if let banner = store.banner {

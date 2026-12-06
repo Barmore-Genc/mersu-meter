@@ -64,10 +64,6 @@ func makeProviders(_ config: MeterConfig) -> [UsageProvider] {
         switch entry.kind {
         case "claude":
             return ClaudeProvider(id: entry.id ?? "claude", name: entry.name ?? "Claude")
-        case "claude-desktop":
-            return ClaudeDesktopProvider(id: entry.id ?? "claude-desktop", name: entry.name ?? "Claude")
-        case "claude-statusline":
-            return ClaudeStatuslineProvider(id: entry.id ?? "claude-code", name: entry.name ?? "Claude Code")
         case "synthetic", "opencode", "openrouter":
             return TokenProvider(
                 id: entry.id ?? entry.kind,
@@ -294,93 +290,13 @@ struct TokenProvider: UsageProvider {
 
 // MARK: - Claude
 
-/// Percentages come from whichever of Claude's own two local sources is fresher:
-/// Claude.app's usage cache, or the status line payload Claude Code hands a script.
-/// Reset times only exist in the status line payload.
+/// Claude Code hands usage to its status line; nothing is read from Claude.app.
 struct ClaudeProvider: UsageProvider {
     let id: String
     let name: String
 
     func load() async throws -> ProviderReading {
-        let desktop = try? ClaudeDesktopProvider.read()
-        let statusline = try? ClaudeStatuslineProvider.read()
-
-        switch (desktop, statusline) {
-        case (nil, nil):
-            throw MeterError.noData("No usage yet. Open Claude, or start Claude Code with Meter's settings file.")
-        case (let desktop?, nil):
-            return desktop
-        case (nil, let statusline?):
-            return statusline
-        case (let desktop?, let statusline?):
-            return merge(desktop, statusline)
-        }
-    }
-
-    private func merge(_ desktop: ProviderReading, _ statusline: ProviderReading) -> ProviderReading {
-        let statuslineIsFresher = (statusline.capturedAt ?? .distantPast) > (desktop.capturedAt ?? .distantPast)
-        var windows: [UsageWindow] = []
-
-        for key in ["five_hour", "seven_day"] {
-            let live = statusline.windows.first { $0.id == key }
-            let cached = desktop.windows.first { $0.id == key }
-            let primary = statuslineIsFresher ? (live ?? cached) : (cached ?? live)
-            guard let primary else { continue }
-            windows.append(UsageWindow(
-                id: key,
-                short: primary.short,
-                label: primary.label,
-                used: primary.used,
-                resetsAt: live?.resetsAt,
-                period: primary.period,
-                detail: primary.detail
-            ))
-        }
-
-        for window in statusline.windows where !["five_hour", "seven_day"].contains(window.id) {
-            windows.append(window)
-        }
-
-        return ProviderReading(
-            windows: windows,
-            capturedAt: statuslineIsFresher ? statusline.capturedAt : desktop.capturedAt,
-            source: statuslineIsFresher ? "Claude Code" : "Claude.app cache"
-        )
-    }
-}
-
-struct ClaudeDesktopProvider: UsageProvider {
-    let id: String
-    let name: String
-
-    func load() async throws -> ProviderReading { try Self.read() }
-
-    static func read() throws -> ProviderReading {
-        let url = Paths.desktopUsageHistory
-        guard let data = try? Data(contentsOf: url), let root = jsonObject(data) else {
-            throw MeterError.noData("Claude has not recorded plan usage on this Mac yet.")
-        }
-        guard let samples = root["samples"] as? [[String: Any]],
-              let newest = samples.max(by: { (number($0["t"]) ?? 0) < (number($1["t"]) ?? 0) }),
-              let usage = newest["u"] as? [String: Any] else {
-            throw MeterError.noData("Claude's usage cache is empty. Open Claude while signed in.")
-        }
-
-        var windows: [UsageWindow] = []
-        if let fiveHour = number(usage["fh"]) {
-            windows.append(UsageWindow(id: "five_hour", short: "5h", label: "Session", used: fiveHour / 100, resetsAt: nil, period: 5 * 3600))
-        }
-        if let week = number(usage["sd"]) {
-            windows.append(UsageWindow(id: "seven_day", short: "wk", label: "Week", used: week / 100, resetsAt: nil, period: 7 * 86_400))
-        }
-        if let extra = number(usage["xu"]), extra > 0 {
-            windows.append(UsageWindow(id: "extra", short: "extra", label: "Extra usage", used: extra / 100, resetsAt: nil))
-        }
-        guard !windows.isEmpty else {
-            throw MeterError.noData("Claude's usage cache has no percentages for this plan.")
-        }
-
-        return ProviderReading(windows: windows, capturedAt: timestamp(newest["t"]), source: "Claude.app cache")
+        try ClaudeStatuslineProvider.read()
     }
 }
 
@@ -393,7 +309,7 @@ struct ClaudeStatuslineProvider: UsageProvider {
     static func read() throws -> ProviderReading {
         let url = Paths.statuslineCache
         guard let data = try? Data(contentsOf: url), let root = jsonObject(data) else {
-            throw MeterError.noData("Claude Code has not sent a status line yet.")
+            throw MeterError.noData("No message from Claude Code yet.")
         }
         let limits = root["rate_limits"] as? [String: Any] ?? [:]
         let specs: [(key: String, short: String, label: String, period: TimeInterval)] = [

@@ -12,11 +12,6 @@ enum Paths {
     static var statuslineCache: URL { support.appendingPathComponent("claude-statusline.json") }
     static var previousStatuslineCommand: URL { support.appendingPathComponent("statusline-previous-command") }
 
-    static var desktopUsageHistory: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Claude/plan-usage-history.json")
-    }
-
     static var claudeSettings: URL {
         if let configured = ProcessInfo.processInfo.environment["CLAUDE_CONFIG_DIR"], !configured.isEmpty {
             return URL(fileURLWithPath: configured).appendingPathComponent("settings.json")

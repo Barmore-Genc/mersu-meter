@@ -8,7 +8,7 @@ Built for macOS 14 and later. Single Swift target, no dependencies.
 
 | Provider | Source | Needs |
 | --- | --- | --- |
-| Claude | `~/Library/Application Support/Claude/plan-usage-history.json`, and Claude Code's status line | Claude.app signed in, or a Claude Code session started with Meter's settings file |
+| Claude | Claude Code's status line | Claude Code signed in, started with Meter's settings file |
 | Synthetic | `GET https://api.synthetic.new/v2/quotas` | API key |
 | OpenCode Go | `GET https://opencode.ai/inference/go/v1/usage` (falls back to `/zen/go/v1/usage`) | API key |
 | OpenRouter | `GET https://openrouter.ai/api/v1/key`, then `/api/v1/credits` when the key has no limit | API key |
@@ -17,20 +17,15 @@ Any other provider can be added with a shell command that prints JSON, see [Cust
 
 ### Claude
 
-Two local sources, merged by freshness:
+Claude Code sends plan usage to whatever it runs as its status line, and that is the only source Meter reads: `rate_limits.five_hour` and `rate_limits.seven_day` with `used_percentage` and `resets_at`, plus the per-model weekly windows. Nothing is read from Claude.app's own cache, and nothing is read from Claude Code's credentials.
 
-- **Claude.app's cache** holds `fh` (5 hour) and `sd` (week) percentages, the numbers the app itself shows. It is written every five minutes, only while Claude.app runs, and only when its plan usage tray has been opened in the last 24 hours. That last part is why the app shows a sample age: a cache that has not moved in a day is still a cache.
-- **Claude Code's status line** carries `rate_limits.five_hour` and `rate_limits.seven_day` with exact `used_percentage` and `resets_at`, plus per-model weekly windows. Claude Code only sends it to a process it runs as its status line.
-
-The status line is optional. Meter never writes into `~/.claude`. Instead it keeps a settings file of its own and you start Claude Code with it:
+Meter writes a settings file of its own at `~/Library/Application Support/Mersu Meter/claude-statusline.json`. Start Claude Code with it and usage arrives from then on:
 
 ```bash
-claude --settings "$HOME/Library/Application Support/Meter/claude-statusline.json"
+claude --settings "$HOME/Library/Application Support/Mersu Meter/claude-statusline.json"
 ```
 
-Both the command and an alias for it are on the Claude section of Settings, with a copy button.
-
-Read that way, nothing is installed into Claude Code, and quota requests cost nothing: the status line runs locally.
+That costs no tokens, runs locally, and leaves `~/.claude` untouched. Claude Code needs its own sign-in for this (`claude auth login`), separate from Claude.app.
 
 ### API keys
 
@@ -65,7 +60,7 @@ The bundle is ad-hoc signed, which is enough for login items and Keychain items 
 }
 ```
 
-Kinds: `claude`, `claude-desktop`, `claude-statusline`, `synthetic`, `opencode`, `openrouter`, `command`.
+Kinds: `claude`, `synthetic`, `opencode`, `openrouter`, `command`.
 
 ### Custom providers
 
