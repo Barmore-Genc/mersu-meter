@@ -86,8 +86,14 @@ final class Store: ObservableObject {
     }
 
     func start() {
-        _ = try? ClaudeLaunch.writeSettingsFile()
+        do {
+            let url = try ClaudeLaunch.writeSettingsFile()
+            Log.info("settings file for Claude Code sessions: \(url.path), status line \(ClaudeLaunch.command)")
+        } catch {
+            Log.error("could not write the status line settings file, \(error.localizedDescription)")
+        }
         cliPath = CLI.locate()
+        Log.info("claude code cli: \(cliPath ?? "not found")")
         reloadConfig()
         refreshAuth()
     }
@@ -96,6 +102,7 @@ final class Store: ObservableObject {
         config = loadConfig()
         providers = makeProviders(config)
         configuredKinds = Set(config.providers.map(\.kind))
+        Log.info("config: \(config.providers.map(\.kind).joined(separator: ", ")) every \(Int(config.refreshSeconds ?? 60))s")
 
         timer?.invalidate()
         let interval = max(15, config.refreshSeconds ?? 60)
@@ -110,6 +117,8 @@ final class Store: ObservableObject {
         refreshing = true
         let providers = self.providers
         let context = LoadContext(probe: probe)
+        let started = Date()
+        Log.info("refresh: \(providers.count) providers, \(probe ? "may ask Claude Code" : "local only")")
 
         Task {
             var loaded: [String: ProviderState] = [:]
@@ -124,6 +133,7 @@ final class Store: ObservableObject {
             self.states = providers.map { loaded[$0.id] ?? ProviderState(id: $0.id, name: $0.name) }
             self.lastRefresh = Date()
             self.refreshing = false
+            Log.info("refresh: done in \(seconds(since: started)), menu bar \(self.statusTitle)")
             self.onStatesChange?()
         }
     }
@@ -162,6 +172,7 @@ final class Store: ObservableObject {
     func saveToken(_ token: String, kind: String) throws {
         guard let spec = APICatalog.spec(for: kind) else { return }
         try TokenStore.set(token.trimmingCharacters(in: .whitespacesAndNewlines), for: spec.kind)
+        Log.refreshSecrets()
 
         var config = storedConfig() ?? defaultConfig
         if !config.providers.contains(where: { $0.kind == spec.kind }) {
@@ -175,6 +186,7 @@ final class Store: ObservableObject {
     func clearToken(kind: String) {
         guard let spec = APICatalog.spec(for: kind) else { return }
         TokenStore.remove(spec.kind)
+        Log.refreshSecrets()
 
         var config = storedConfig() ?? defaultConfig
         config.providers.removeAll { $0.kind == spec.kind }
@@ -187,6 +199,7 @@ final class Store: ObservableObject {
         do {
             try LaunchAtLogin.set(!launchAtLoginEnabled)
             launchAtLoginEnabled = LaunchAtLogin.isEnabled
+            Log.info("login item: \(launchAtLoginEnabled ? "on" : "off"), status \(String(describing: LaunchAtLogin.status))")
             if LaunchAtLogin.needsApproval {
                 banner = "Allow Mersu Meter under System Settings > General > Login Items to finish turning this on."
             } else if !launchAtLoginEnabled {
@@ -196,6 +209,7 @@ final class Store: ObservableObject {
             }
         } catch {
             launchAtLoginEnabled = LaunchAtLogin.isEnabled
+            Log.error("login item: \(error.localizedDescription)")
             banner = "Could not change the login item: \(error.localizedDescription)"
         }
     }

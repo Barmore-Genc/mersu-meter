@@ -44,15 +44,21 @@ For each window, Meter assumes the average rate since the window opened holds. I
 ## Build
 
 ```bash
-./scripts/build.sh          # builds build/Meter.app
-open build/Meter.app
+./scripts/build.sh          # builds build/Mersu Meter.app
+open "build/Mersu Meter.app"
 ```
 
 The bundle is ad-hoc signed, which is enough for login items and Keychain items on this machine.
 
+## Logs
+
+Right-click the menu bar icon and choose Logs… for what the app did: where it found the Claude Code CLI, what a probe returned, the status of each request, and any Keychain or login item error. Every line is scrubbed before it is written, so a key or anything shaped like a token reads as `<redacted:…>`.
+
+The file is `~/Library/Application Support/Mersu Meter/meter.log`, and rolls over to `meter.log.1` at 1 MB.
+
 ## Settings
 
-`~/Library/Application Support/Meter/providers.json`:
+`~/Library/Application Support/Mersu Meter/providers.json`:
 
 ```json
 {

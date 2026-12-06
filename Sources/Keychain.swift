@@ -13,8 +13,13 @@ enum TokenStore {
             kSecMatchLimit as String: kSecMatchLimitOne,
         ]
         var item: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
-              let data = item as? Data else { return nil }
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        guard status == errSecSuccess, let data = item as? Data else {
+            if status != errSecItemNotFound {
+                Log.error("keychain: reading \(account) failed, \(KeychainError(status: status).localizedDescription)")
+            }
+            return nil
+        }
         return String(data: data, encoding: .utf8)
     }
 
@@ -37,6 +42,7 @@ enum TokenStore {
         } else if update != errSecSuccess {
             throw KeychainError(status: update)
         }
+        Log.info("keychain: stored a key for \(account)")
     }
 
     static func remove(_ account: String) {
@@ -45,7 +51,12 @@ enum TokenStore {
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
         ]
-        SecItemDelete(query as CFDictionary)
+        let status = SecItemDelete(query as CFDictionary)
+        if status == errSecSuccess || status == errSecItemNotFound {
+            Log.info("keychain: removed the key for \(account)")
+        } else {
+            Log.error("keychain: removing \(account) failed, \(KeychainError(status: status).localizedDescription)")
+        }
     }
 }
 

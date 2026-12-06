@@ -35,9 +35,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let panel = StatusPanel()
     private var panelContent: () -> AnyView = { AnyView(EmptyView()) }
     private let settingsWindow = SettingsWindowController()
+    private let logsWindow = LogsWindowController()
     private var statusItem: NSStatusItem!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        Log.launch()
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = statusItem.button {
             button.target = self
@@ -66,6 +68,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if CommandLine.arguments.contains("--settings") {
             openSettings()
         }
+        if CommandLine.arguments.contains("--logs") {
+            logsWindow.show()
+        }
     }
 
     private func updateTitle() {
@@ -76,6 +81,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func openSettings() {
         settingsWindow.show(store: store)
+    }
+
+    private func openLogs() {
+        panel.close()
+        logsWindow.show()
     }
 
     @objc private func statusItemClicked() {
@@ -95,6 +105,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func showMenu(relativeTo button: NSStatusBarButton) {
         let menu = NSMenu()
         menu.addItem(withTitle: "Settings…", action: #selector(settingsFromMenu), keyEquivalent: ",").target = self
+        menu.addItem(withTitle: "Logs…", action: #selector(logsFromMenu), keyEquivalent: "l").target = self
         menu.addItem(withTitle: "Refresh", action: #selector(refreshFromMenu), keyEquivalent: "r").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Mersu Meter", action: #selector(quit), keyEquivalent: "q").target = self
@@ -105,6 +116,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func settingsFromMenu() { openSettings() }
+    @objc private func logsFromMenu() { openLogs() }
     @objc private func refreshFromMenu() { store.refresh(probe: true) }
     @objc private func quit() { NSApp.terminate(nil) }
 }
@@ -126,5 +138,25 @@ final class SettingsWindowController {
         window?.center()
         window?.makeKeyAndOrderFront(nil)
         window?.makeFirstResponder(nil)
+    }
+}
+
+@MainActor
+final class LogsWindowController {
+    private var window: NSWindow?
+
+    func show() {
+        if window == nil {
+            let hosting = NSHostingController(rootView: LogsView())
+            let created = NSWindow(contentViewController: hosting)
+            created.title = "Mersu Meter Logs"
+            created.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+            created.isReleasedWhenClosed = false
+            created.setContentSize(NSSize(width: 720, height: 480))
+            window = created
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        window?.center()
+        window?.makeKeyAndOrderFront(nil)
     }
 }

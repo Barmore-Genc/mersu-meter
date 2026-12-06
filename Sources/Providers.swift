@@ -126,6 +126,7 @@ struct TokenProvider: UsageProvider {
 
     func load(_ context: LoadContext) async throws -> ProviderReading {
         guard let token = TokenStore.token(for: id), !token.isEmpty else {
+            Log.warn("\(kind): no API key stored under \(id)")
             throw MeterError.noData("No API key yet. Add one in Settings.")
         }
 
@@ -322,12 +323,14 @@ struct ClaudeProvider: UsageProvider {
         let statusline = try? ClaudeStatuslineProvider.read()
         if let statusline, let captured = statusline.capturedAt,
            Date().timeIntervalSince(captured) < Self.cacheIsFreshFor {
+            Log.info("claude: status line cache is \(ageText(captured)) old, no request")
             return statusline
         }
 
         var failure: String?
         if context.probe {
             if let cli = CLI.locate() {
+                Log.info("claude: probing, status line cache \(statusline == nil ? "missing" : "stale")")
                 switch await ClaudeProbe.read(cli: cli) {
                 case .reading(let reading): return reading
                 case .failure(let reason): failure = reason
@@ -335,10 +338,13 @@ struct ClaudeProvider: UsageProvider {
             } else {
                 failure = "Claude Code was not found on this Mac. Install the Claude Code CLI, then press refresh."
             }
+        } else {
+            Log.info("claude: background refresh, reading what is already known")
         }
 
         let known = [statusline, ClaudeProbe.lastReading()].compactMap { $0 }
         if let newest = known.max(by: { ($0.capturedAt ?? .distantPast) < ($1.capturedAt ?? .distantPast) }) {
+            Log.warn("claude: showing the reading from \(newest.capturedAt.map { ageText($0) } ?? "an unknown time")")
             return newest
         }
         throw MeterError.noData(failure ?? "No message from Claude Code yet.")
@@ -391,9 +397,12 @@ struct CommandProvider: UsageProvider {
 
     func load(_ context: LoadContext) async throws -> ProviderReading {
         let command = self.command
-        let data = try await Task.detached(priority: .utility) {
-            try runShell(command)
+        let started = Date()
+        let result = try await Task.detached(priority: .utility) {
+            try runCommand(command)
         }.value
+        let data = result.data
+        Log.info("command provider: exit \(result.status), \(data.count) bytes in \(seconds(since: started))")
 
         guard let root = jsonObject(data) else {
             throw MeterError.noData("The command did not print a JSON object.")

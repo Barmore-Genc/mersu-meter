@@ -108,7 +108,16 @@ func modificationDate(_ url: URL) -> Date? {
     (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
 }
 
+func seconds(since date: Date) -> String {
+    String(format: "%.1fs", Date().timeIntervalSince(date))
+}
+
 func runShell(_ command: String, stdin: Data? = nil, timeout: TimeInterval = 20) throws -> Data {
+    try runCommand(command, stdin: stdin, timeout: timeout).data
+}
+
+@discardableResult
+func runCommand(_ command: String, stdin: Data? = nil, timeout: TimeInterval = 20) throws -> (data: Data, status: Int32) {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/bin/sh")
     process.arguments = ["-c", command]
@@ -131,9 +140,12 @@ func runShell(_ command: String, stdin: Data? = nil, timeout: TimeInterval = 20)
     while process.isRunning, Date() < deadline {
         usleep(20_000)
     }
+    var timedOut = false
     if process.isRunning {
+        timedOut = true
         process.terminate()
         usleep(100_000)
     }
-    return stdout.fileHandleForReading.readDataToEndOfFile()
+    let data = stdout.fileHandleForReading.readDataToEndOfFile()
+    return (data, timedOut ? -1 : process.terminationStatus)
 }

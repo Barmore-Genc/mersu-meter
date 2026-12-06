@@ -5,10 +5,19 @@ import Foundation
 enum StatuslineTap {
     static func run() {
         let input = FileHandle.standardInput.readDataToEndOfFile()
-        guard !input.isEmpty else { return }
-        try? input.write(to: Paths.statuslineCache, options: .atomic)
+        guard !input.isEmpty else {
+            Log.warn("status line tap: called with nothing on stdin")
+            Log.flush()
+            return
+        }
+        do {
+            try input.write(to: Paths.statuslineCache, options: .atomic)
+        } catch {
+            Log.error("status line tap: could not save the payload, \(error.localizedDescription)")
+        }
 
         let segment = segment(from: input)
+        Log.info("status line tap: \(input.count) bytes, \(segment ?? "no rate limits")")
         let previous = previousCommandOutput(stdin: input)
 
         switch (previous, segment) {
@@ -21,6 +30,7 @@ enum StatuslineTap {
         case (nil, let segment?):
             print(segment)
         }
+        Log.flush()
     }
 
     private static func previousCommandOutput(stdin: Data) -> String? {

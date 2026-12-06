@@ -14,11 +14,20 @@ enum CLI {
     }
 
     private static func search() -> String? {
-        if let path = fromLoginShell() { return path }
-        for candidate in installLocations {
-            if FileManager.default.isExecutableFile(atPath: candidate) { return candidate }
+        if let path = fromLoginShell() {
+            Log.info("cli: \(path) from the login shell")
+            return path
         }
-        return fromClaudeApp()
+        for candidate in installLocations where FileManager.default.isExecutableFile(atPath: candidate) {
+            Log.info("cli: \(candidate) at a known install path")
+            return candidate
+        }
+        if let path = fromClaudeApp() {
+            Log.info("cli: \(path) from Claude.app")
+            return path
+        }
+        Log.warn("cli: not found in \(ProcessInfo.processInfo.environment["SHELL"] ?? "the login shell"), the usual install paths or Claude.app")
+        return nil
     }
 
     /// A window-less app inherits launchd's PATH, which has none of the places
@@ -74,7 +83,11 @@ enum ClaudeAuth {
     static func isSignedIn(cli: String) -> Bool? {
         guard let data = try? runShell("'\(cli)' auth status", timeout: 15),
               let root = jsonObject(data),
-              let signedIn = root["loggedIn"] as? Bool else { return nil }
+              let signedIn = root["loggedIn"] as? Bool else {
+            Log.warn("auth status: no answer from \(cli)")
+            return nil
+        }
+        Log.info("auth status: loggedIn \(signedIn)")
         return signedIn
     }
 }

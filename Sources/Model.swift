@@ -59,8 +59,13 @@ struct ProviderState: Identifiable, Sendable {
     var error: String?
 
     static func load(_ provider: UsageProvider, context: LoadContext) async -> ProviderState {
+        let started = Date()
         do {
             let reading = try await provider.load(context)
+            let summary = reading.windows
+                .map { "\($0.short) \(Int(($0.used * 100).rounded()))%" }
+                .joined(separator: ", ")
+            Log.info("\(provider.id): \(summary.isEmpty ? "no windows" : summary) in \(seconds(since: started))")
             return ProviderState(
                 id: provider.id,
                 name: provider.name,
@@ -69,6 +74,7 @@ struct ProviderState: Identifiable, Sendable {
                 source: reading.source
             )
         } catch {
+            Log.error("\(provider.id): \(error.localizedDescription)")
             return ProviderState(id: provider.id, name: provider.name, error: error.localizedDescription)
         }
     }

@@ -13,8 +13,10 @@ enum HTTP {
             request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
         }
 
+        let started = Date()
         let (data, response) = try await URLSession.shared.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        Log.info("GET \(url.absoluteString) → \(status), \(data.count) bytes in \(seconds(since: started))")
 
         switch status {
         case 200..<300:

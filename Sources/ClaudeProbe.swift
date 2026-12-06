@@ -16,25 +16,47 @@ enum ClaudeProbe {
     private static let store = ProbeStore()
 
     static func read(cli: String, timeout: TimeInterval = 90) async -> Outcome {
-        if let recent = store.recent(within: 30) { return .reading(recent) }
+        if let recent = store.recent(within: 30) {
+            Log.info("probe: reusing the answer from a moment ago")
+            return .reading(recent)
+        }
 
-        let command = "'\(cli)' -p ok --output-format stream-json --verbose --no-session-persistence"
-        let data = await Task.detached(priority: .utility) { try? runShell(command, timeout: timeout) }.value
+        let command = "'\(cli)' -p ok --output-format stream-json --verbose --no-session-persistence 2>&1"
+        let started = Date()
+        let result = await Task.detached(priority: .utility) { try? runCommand(command, timeout: timeout) }.value
 
-        guard let data else {
+        guard let result else {
             store.record(nil)
+            Log.error("probe: could not start \(cli)")
             return .failure("Claude Code did not answer.")
         }
-        if let event = event(in: data), let reading = parse(event) {
+        Log.info("probe: exit \(result.status), \(result.data.count) bytes in \(seconds(since: started))")
+
+        if let event = event(in: result.data), let reading = parse(event) {
             try? event.write(to: cacheFile, options: .atomic)
             store.record(reading)
+            let summary = reading.windows.map { "\($0.short) \(Int(($0.used * 100).rounded()))%" }
+            Log.info("probe: limits \(summary.joined(separator: ", "))")
             return .reading(reading)
         }
+
         store.record(nil)
-        if isSignedOut(data) {
+        if isSignedOut(result.data) {
+            Log.warn("probe: no rate_limit_info, Claude Code says it is not logged in")
             return .failure("Claude Code is not signed in. Run claude auth login.")
         }
+        Log.warn("probe: no rate_limit_info. \(stderrText(result.data))")
         return .failure("Claude Code did not report plan limits.")
+    }
+
+    /// stderr goes into the same stream, so a failed run explains itself.
+    private static func stderrText(_ data: Data) -> String {
+        let lines = String(decoding: data, as: UTF8.self)
+            .split(separator: "\n")
+            .map { String($0).trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.hasPrefix("{") && $0.count > 8 }
+        guard !lines.isEmpty else { return "Nothing on stderr." }
+        return String(lines.prefix(3).joined(separator: " | ").prefix(300))
     }
 
     static func lastReading() -> ProviderReading? {
