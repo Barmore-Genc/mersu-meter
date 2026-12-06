@@ -319,17 +319,25 @@ struct ClaudeProvider: UsageProvider {
     private static let cacheIsFreshFor: TimeInterval = 300
 
     func load(_ context: LoadContext) async throws -> ProviderReading {
-        if let cached = try? ClaudeStatuslineProvider.read(),
-           let captured = cached.capturedAt,
+        let statusline = try? ClaudeStatuslineProvider.read()
+        if let statusline, let captured = statusline.capturedAt,
            Date().timeIntervalSince(captured) < Self.cacheIsFreshFor {
-            return cached
+            return statusline
         }
 
-        if context.probe, let cli = CLI.locate(), let probed = await ClaudeProbe.read(cli: cli) {
-            return probed
+        var failure: String?
+        if context.probe, let cli = CLI.locate() {
+            switch await ClaudeProbe.read(cli: cli) {
+            case .reading(let reading): return reading
+            case .failure(let reason): failure = reason
+            }
         }
 
-        return try ClaudeStatuslineProvider.read()
+        let known = [statusline, ClaudeProbe.lastReading()].compactMap { $0 }
+        if let newest = known.max(by: { ($0.capturedAt ?? .distantPast) < ($1.capturedAt ?? .distantPast) }) {
+            return newest
+        }
+        throw MeterError.noData(failure ?? "No message from Claude Code yet.")
     }
 }
 
