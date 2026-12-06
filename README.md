@@ -33,9 +33,11 @@ The Claude Code CLI has to be signed in (`claude auth login`), which is separate
 
 More than one copy can be installed, and an old one may not understand the flags above. Meter tries them in turn once, at launch, and stays with the first that answers: the login shell's `claude`, then the usual install paths, then the copy inside Claude.app. The Logs window says which one it picked and why the others were skipped.
 
+Settings → Claude Code → Show Claude Code usage turns all of it off. With the switch off, Meter never looks for the CLI, never runs it, and shows no Claude row, so removing Claude Code from the Mac leaves nothing behind in the app.
+
 ### API keys
 
-Keys are stored in your own Keychain, under `dev.bgenc.meter`, one item per provider. They are used only for the read-only request in the table above. `providers.json` holds provider names and endpoints, never keys.
+Keys are stored in your own Keychain, under `dev.bgenc.mersu.meter`, one item per provider. They are used only for the read-only request in the table above. `providers.json` holds provider names and endpoints, never keys.
 
 ## Pace
 
