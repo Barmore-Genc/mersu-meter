@@ -13,6 +13,25 @@ enum CLI {
         return cached
     }
 
+    /// Every place the CLI can be, best guess first. An old copy may not
+    /// understand the flags Meter passes, so the probe tries them in turn.
+    static func candidates() -> [String] {
+        var seen = Set<String>()
+        var paths: [String] = []
+
+        func add(_ path: String?) {
+            guard let path, !path.isEmpty, seen.insert(path).inserted else { return }
+            paths.append(path)
+        }
+
+        add(fromLoginShell())
+        for candidate in installLocations where FileManager.default.isExecutableFile(atPath: candidate) {
+            add(candidate)
+        }
+        add(fromClaudeApp())
+        return paths
+    }
+
     private static func search() -> String? {
         if let path = fromLoginShell() {
             Log.info("cli: \(path) from the login shell")

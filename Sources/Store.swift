@@ -152,27 +152,28 @@ final class Store: ObservableObject {
             self.lastRefresh = Date()
             self.refreshing = false
             Log.info("refresh: done in \(seconds(since: started)), menu bar \(self.statusTitle)")
+            if self.signedIn != true { self.refreshAuth() }
             self.onStatesChange?()
         }
     }
 
     func refreshAuth() {
-        guard signedIn != true, let cliPath else { return }
+        guard signedIn != true, let cli = ClaudeProbe.workingCLI ?? cliPath else { return }
         Task {
             let signedIn = await Task.detached(priority: .utility) {
-                ClaudeAuth.isSignedIn(cli: cliPath)
+                ClaudeAuth.isSignedIn(cli: cli)
             }.value
             if let signedIn { self.signedIn = signedIn }
         }
     }
 
     func signInToClaudeCode() {
-        guard let cliPath else {
+        guard let cli = ClaudeProbe.workingCLI ?? cliPath else {
             banner = "Claude Code was not found. Install it, or open Claude once so its copy of the CLI is available."
             return
         }
         banner = nil
-        signIn.start(cli: cliPath) { [weak self] success in
+        signIn.start(cli: cli) { [weak self] success in
             self?.signedIn = success ? true : self?.signedIn
             if success {
                 self?.banner = "Signed in."

@@ -31,6 +31,8 @@ During an interactive Claude Code session Meter also reads the free status line,
 
 The Claude Code CLI has to be signed in (`claude auth login`), which is separate from signing in to Claude.app.
 
+More than one copy can be installed, and an old one may not understand the flags above. Meter tries them in turn once, at launch, and stays with the first that answers: the login shell's `claude`, then the usual install paths, then the copy inside Claude.app. The Logs window says which one it picked and why the others were skipped.
+
 ### API keys
 
 Keys are stored in your own Keychain, under `dev.bgenc.meter`, one item per provider. They are used only for the read-only request in the table above. `providers.json` holds provider names and endpoints, never keys.

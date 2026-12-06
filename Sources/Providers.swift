@@ -329,14 +329,11 @@ struct ClaudeProvider: UsageProvider {
 
         var failure: String?
         if context.probe {
-            if let cli = CLI.locate() {
-                Log.info("claude: probing, status line cache \(statusline == nil ? "missing" : "stale")")
-                switch await ClaudeProbe.read(cli: cli) {
-                case .reading(let reading): return reading
-                case .failure(let reason): failure = reason
-                }
-            } else {
-                failure = "Claude Code was not found on this Mac. Install the Claude Code CLI, then press refresh."
+            Log.info("claude: probing, status line cache \(statusline == nil ? "missing" : "stale")")
+            switch await ClaudeProbe.usingBestCLI() {
+            case .reading(let reading): return reading
+            case .failure(let reason): failure = reason
+            case .unsupported(let reason): failure = reason
             }
         } else {
             Log.info("claude: background refresh, reading what is already known")

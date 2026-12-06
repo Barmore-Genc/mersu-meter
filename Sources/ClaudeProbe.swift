@@ -6,7 +6,10 @@ import Foundation
 enum ClaudeProbe {
     enum Outcome {
         case reading(ProviderReading)
+        /// The CLI works, but cannot be read right now, like a signed-out one.
         case failure(String)
+        /// This CLI cannot answer at all, so another copy is worth trying.
+        case unsupported(String)
     }
 
     /// The last good event stays on disk, so a failed probe shows the numbers
@@ -14,6 +17,47 @@ enum ClaudeProbe {
     static var cacheFile: URL { Paths.support.appendingPathComponent("claude-probe.json") }
 
     private static let store = ProbeStore()
+
+    private static let choiceLock = NSLock()
+    private static var chosenCLI: String?
+
+    static var workingCLI: String? {
+        choiceLock.lock()
+        defer { choiceLock.unlock() }
+        return chosenCLI
+    }
+
+    /// Picks a copy of the CLI once, at launch, and stays with it. When one cannot
+    /// answer at all, the next candidate is tried in the same pass.
+    static func usingBestCLI() async -> Outcome {
+        if let chosen = workingCLI { return await read(cli: chosen) }
+
+        let candidates = CLI.candidates()
+        guard !candidates.isEmpty else {
+            Log.warn("probe: no Claude Code CLI on this Mac")
+            return .unsupported("Claude Code was not found on this Mac. Install the Claude Code CLI, then press refresh.")
+        }
+
+        for candidate in candidates {
+            Log.info("probe: trying \(candidate)")
+            let outcome = await read(cli: candidate)
+            switch outcome {
+            case .reading, .failure:
+                choose(candidate)
+                return outcome
+            case .unsupported(let reason):
+                Log.warn("probe: \(candidate) cannot answer, next CLI. \(reason)")
+            }
+        }
+        return .unsupported("No Claude Code CLI on this Mac could report usage. Update Claude Code, then press refresh.")
+    }
+
+    private static func choose(_ path: String) {
+        choiceLock.lock()
+        chosenCLI = path
+        choiceLock.unlock()
+        Log.info("probe: staying with \(path)")
+    }
 
     static func read(cli: String, timeout: TimeInterval = 90) async -> Outcome {
         if let recent = store.recent(within: 30) {
@@ -28,7 +72,7 @@ enum ClaudeProbe {
         guard let result else {
             store.record(nil)
             Log.error("probe: could not start \(cli)")
-            return .failure("Claude Code did not answer.")
+            return .unsupported("could not start")
         }
         Log.info("probe: exit \(result.status), \(result.data.count) bytes in \(seconds(since: started))")
 
@@ -44,6 +88,9 @@ enum ClaudeProbe {
         if isSignedOut(result.data) {
             Log.warn("probe: no rate_limit_info, Claude Code says it is not logged in")
             return .failure("Claude Code is not signed in. Run claude auth login.")
+        }
+        if result.status != 0 {
+            return .unsupported("exit \(result.status), \(stderrText(result.data))")
         }
         Log.warn("probe: no rate_limit_info. \(stderrText(result.data))")
         return .failure("Claude Code did not report plan limits.")
