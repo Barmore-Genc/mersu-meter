@@ -31,7 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             button.target = self
             button.action = #selector(statusItemClicked)
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
-            button.image = NSImage(systemSymbolName: "gauge.with.dots.needle.67percent", accessibilityDescription: "Meter")
+            button.image = NSImage(systemSymbolName: "gauge.with.dots.needle.67percent", accessibilityDescription: "Mersu Meter")
             button.image?.isTemplate = true
             button.imagePosition = .imageLeft
         }
@@ -85,7 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(withTitle: "Settings…", action: #selector(settingsFromMenu), keyEquivalent: ",").target = self
         menu.addItem(withTitle: "Refresh", action: #selector(refreshFromMenu), keyEquivalent: "r").target = self
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Quit Meter", action: #selector(quit), keyEquivalent: "q").target = self
+        menu.addItem(withTitle: "Quit Mersu Meter", action: #selector(quit), keyEquivalent: "q").target = self
 
         statusItem.menu = menu
         button.performClick(nil)
@@ -105,7 +105,7 @@ final class SettingsWindowController {
         if window == nil {
             let hosting = NSHostingController(rootView: SettingsView(store: store))
             let created = NSWindow(contentViewController: hosting)
-            created.title = "Meter"
+            created.title = "Mersu Meter"
             created.styleMask = [.titled, .closable]
             created.isReleasedWhenClosed = false
             window = created
@@ -113,5 +113,6 @@ final class SettingsWindowController {
         NSApp.activate(ignoringOtherApps: true)
         window?.center()
         window?.makeKeyAndOrderFront(nil)
+        window?.makeFirstResponder(nil)
     }
 }

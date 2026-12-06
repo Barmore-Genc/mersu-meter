@@ -23,10 +23,10 @@ enum ClaudeLaunch {
     }
 
     static var command: String {
-        "claude --settings \"$HOME/Library/Application Support/Meter/claude-statusline.json\""
+        "claude --settings \"$HOME/Library/Application Support/Mersu Meter/claude-statusline.json\""
     }
 
     static var alias: String {
-        "alias claude='command claude --settings \"$HOME/Library/Application Support/Meter/claude-statusline.json\"'"
+        "alias claude='command claude --settings \"$HOME/Library/Application Support/Mersu Meter/claude-statusline.json\"'"
     }
 }

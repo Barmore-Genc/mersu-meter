@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-APP=build/Meter.app
+APP="build/Mersu Meter.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
@@ -13,7 +13,7 @@ swiftc \
   -framework AppKit \
   -framework SwiftUI \
   Sources/*.swift \
-  -o "$APP/Contents/MacOS/Meter"
+  -o "$APP/Contents/MacOS/Mersu Meter"
 
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 codesign --force --sign - "$APP" >/dev/null 2>&1

@@ -22,10 +22,6 @@ struct SettingsView: View {
                     get: { Color(nsColor: store.warningColor) },
                     set: { store.warningColor = NSColor($0) }
                 ))
-                Text("Used when an allowance is nearly gone, or when the current rate would run it out before it resets.")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
             }
 
             Section("General") {
@@ -33,15 +29,6 @@ struct SettingsView: View {
                     get: { store.launchAtLoginEnabled },
                     set: { _ in store.toggleLaunchAtLogin() }
                 ))
-                HStack {
-                    Text("Refresh every minute")
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Open providers.json") { store.openConfig() }
-                        .buttonStyle(.link)
-                    Button("Reveal data folder") { store.revealData() }
-                        .buttonStyle(.link)
-                }
             }
 
             if let banner = store.banner {
@@ -102,31 +89,10 @@ private struct ClaudeSection: View {
                     .foregroundStyle(.tertiary)
             }
 
-            Divider()
-
-            Text("Reset times come from Claude Code's status line. Start Claude Code with Meter's settings file to send them.")
+            Text("This just helps you log into Claude Code CLI. You can also log in via terminal yourself.")
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-
-            Text("claude --settings \"$HOME/Library/Application Support/Meter/claude-statusline.json\"")
-                .font(.system(size: 10, design: .monospaced))
-                .foregroundStyle(.secondary)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-
-            HStack {
-                Button("Copy command") { store.copyClaudeLaunchCommand() }
-                    .font(.system(size: 11))
-                Button("Copy alias") { store.copyClaudeAlias() }
-                    .font(.system(size: 11))
-                Spacer()
-                if store.statuslineActive {
-                    Text("Receiving status line")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.tertiary)
-                }
-            }
         }
         .padding(.vertical, 2)
     }

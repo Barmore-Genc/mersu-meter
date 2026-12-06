@@ -22,7 +22,6 @@ final class Store: ObservableObject {
     @Published private(set) var banner: String?
     @Published private(set) var cliPath: String?
     @Published private(set) var signedIn: Bool?
-    @Published private(set) var statuslineActive = false
     @Published private(set) var configuredKinds: Set<String> = []
     @Published var warningColor: NSColor = Prefs.warningColor() {
         didSet {
@@ -71,6 +70,7 @@ final class Store: ObservableObject {
     var launchAtLoginEnabled: Bool { LaunchAtLogin.isEnabled }
 
     func start() {
+        _ = try? ClaudeLaunch.writeSettingsFile()
         cliPath = CLI.locate()
         reloadConfig()
         refreshAuth()
@@ -80,7 +80,6 @@ final class Store: ObservableObject {
         config = loadConfig()
         providers = makeProviders(config)
         configuredKinds = Set(config.providers.map(\.kind))
-        statuslineActive = ClaudeLaunch.isActive
 
         timer?.invalidate()
         let interval = max(15, config.refreshSeconds ?? 60)
@@ -108,7 +107,6 @@ final class Store: ObservableObject {
             self.states = providers.map { loaded[$0.id] ?? ProviderState(id: $0.id, name: $0.name) }
             self.lastRefresh = Date()
             self.refreshing = false
-            self.statuslineActive = ClaudeLaunch.isActive
             self.onStatesChange?()
         }
     }
@@ -136,27 +134,6 @@ final class Store: ObservableObject {
                 self?.refresh()
             }
         }
-    }
-
-    func copyClaudeLaunchCommand() {
-        copy(ClaudeLaunch.command, afterWriting: ClaudeLaunch.settingsFile)
-    }
-
-    func copyClaudeAlias() {
-        copy(ClaudeLaunch.alias, afterWriting: ClaudeLaunch.settingsFile)
-    }
-
-    private func copy(_ text: String, afterWriting settings: URL) {
-        do {
-            try ClaudeLaunch.writeSettingsFile()
-        } catch {
-            banner = "Could not write \(settings.lastPathComponent): \(error.localizedDescription)"
-            return
-        }
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString(text, forType: .string)
-        banner = "Copied. Paste it in a terminal to start Claude Code with Meter."
     }
 
     // MARK: - API keys
@@ -187,18 +164,6 @@ final class Store: ObservableObject {
         saveConfig(config)
         banner = "\(spec.name) key removed."
         reloadConfig()
-    }
-
-    func openConfig() {
-        if !FileManager.default.fileExists(atPath: Paths.configFile.path) {
-            _ = loadConfig()
-        }
-        NSWorkspace.shared.open(Paths.configFile)
-    }
-
-    func revealData() {
-        _ = try? ClaudeLaunch.writeSettingsFile()
-        NSWorkspace.shared.activateFileViewerSelecting([Paths.configFile, ClaudeLaunch.settingsFile])
     }
 
     func toggleLaunchAtLogin() {

@@ -2,7 +2,7 @@ import Foundation
 import Security
 
 enum TokenStore {
-    private static let service = "dev.bgenc.meter"
+    private static let service = "dev.bgenc.mersu.meter"
 
     static func token(for account: String) -> String? {
         let query: [String: Any] = [

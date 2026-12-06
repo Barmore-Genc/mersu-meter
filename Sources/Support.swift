@@ -3,7 +3,7 @@ import Foundation
 enum Paths {
     static let support: URL = {
         let url = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Meter", isDirectory: true)
+            .appendingPathComponent("Mersu Meter", isDirectory: true)
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
     }()
