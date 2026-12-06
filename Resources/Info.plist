@@ -4,6 +4,8 @@
 <dict>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>Mersu Meter</string>
 	<key>CFBundleExecutable</key>
 	<string>Mersu Meter</string>
 	<key>CFBundleIdentifier</key>
@@ -12,12 +14,10 @@
 	<string>6.0</string>
 	<key>CFBundleName</key>
 	<string>Mersu Meter</string>
-	<key>CFBundleDisplayName</key>
-	<string>Mersu Meter</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.1</string>
+	<string>1.0.0</string>
 	<key>CFBundleVersion</key>
 	<string>1</string>
 	<key>LSMinimumSystemVersion</key>
