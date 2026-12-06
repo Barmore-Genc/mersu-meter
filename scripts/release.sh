@@ -8,7 +8,7 @@ APP="build/Mersu Meter.app"
 # one valid to 2031.
 IDENTITY="${METER_SIGN_IDENTITY:-403C02F25886401EA3A10D6B08034E2592D4599F}"
 NOTARY_PROFILE="${NOTARY_PROFILE:-mersu-notary}"
-ASSET="dist/Mersu-Meter-$VERSION.zip"
+DMG="dist/Mersu-Meter-$VERSION.dmg"
 
 ./scripts/build.sh
 
@@ -24,6 +24,16 @@ rm -f dist/notarize.zip
 xcrun stapler staple "$APP"
 spctl -a -t exec -vv "$APP"
 
-ditto -c -k --sequesterRsrc --keepParent "$APP" "$ASSET"
-echo "packaged $ASSET"
-shasum -a 256 "$ASSET"
+mkdir -p dist/dmg-root
+ditto "$APP" "dist/dmg-root/Mersu Meter.app"
+ln -s /Applications dist/dmg-root/Applications
+hdiutil create -volname "Mersu Meter $VERSION" -srcfolder dist/dmg-root -ov -format UDZO -fs HFS+ "$DMG"
+rm -rf dist/dmg-root
+
+codesign --force --sign "$IDENTITY" --timestamp "$DMG"
+xcrun notarytool submit "$DMG" --keychain-profile "$NOTARY_PROFILE" --wait
+xcrun stapler staple "$DMG"
+spctl -a -t open --context context:primary-signature -vv "$DMG"
+
+echo "packaged $DMG"
+shasum -a 256 "$DMG"
