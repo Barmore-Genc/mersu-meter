@@ -102,19 +102,20 @@ final class Store: ObservableObject {
         timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refresh() }
         }
-        refresh()
+        refresh(probe: true)
     }
 
-    func refresh() {
+    func refresh(probe: Bool = false) {
         guard !refreshing, !providers.isEmpty else { return }
         refreshing = true
         let providers = self.providers
+        let context = LoadContext(probe: probe)
 
         Task {
             var loaded: [String: ProviderState] = [:]
             await withTaskGroup(of: ProviderState.self) { group in
                 for provider in providers {
-                    group.addTask { await ProviderState.load(provider) }
+                    group.addTask { await ProviderState.load(provider, context: context) }
                 }
                 for await state in group {
                     loaded[state.id] = state
@@ -146,8 +147,8 @@ final class Store: ObservableObject {
         signIn.start(cli: cliPath) { [weak self] success in
             self?.signedIn = success ? true : self?.signedIn
             if success {
-                self?.banner = "Signed in. Usage shows on your next Claude Code session."
-                self?.refresh()
+                self?.banner = "Signed in."
+                self?.refresh(probe: true)
             }
         }
     }

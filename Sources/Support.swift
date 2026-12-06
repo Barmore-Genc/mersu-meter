@@ -9,7 +9,7 @@ enum Paths {
     }()
 
     static var configFile: URL { support.appendingPathComponent("providers.json") }
-    static var statuslineCache: URL { support.appendingPathComponent("claude-statusline.json") }
+    static var statuslineCache: URL { support.appendingPathComponent("claude-usage.json") }
     static var previousStatuslineCommand: URL { support.appendingPathComponent("statusline-previous-command") }
 
     static var claudeSettings: URL {

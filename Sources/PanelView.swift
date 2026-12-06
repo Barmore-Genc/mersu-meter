@@ -35,7 +35,7 @@ struct PanelView: View {
                 Spacer()
 
                 Button {
-                    store.refresh()
+                    store.refresh(probe: true)
                 } label: {
                     Image(systemName: "arrow.clockwise")
                 }

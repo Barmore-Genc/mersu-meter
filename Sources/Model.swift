@@ -58,9 +58,9 @@ struct ProviderState: Identifiable, Sendable {
     var source: String?
     var error: String?
 
-    static func load(_ provider: UsageProvider) async -> ProviderState {
+    static func load(_ provider: UsageProvider, context: LoadContext) async -> ProviderState {
         do {
-            let reading = try await provider.load()
+            let reading = try await provider.load(context)
             return ProviderState(
                 id: provider.id,
                 name: provider.name,

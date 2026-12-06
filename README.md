@@ -8,7 +8,7 @@ Built for macOS 14 and later. Single Swift target, no dependencies.
 
 | Provider | Source | Needs |
 | --- | --- | --- |
-| Claude | Claude Code's status line | Claude Code signed in, started with Meter's settings file |
+| Claude | Claude Code, in print mode, or its status line | Claude Code signed in |
 | Synthetic | `GET https://api.synthetic.new/v2/quotas` | API key |
 | OpenCode Go | `GET https://opencode.ai/inference/go/v1/usage` (falls back to `/zen/go/v1/usage`) | API key |
 | OpenRouter | `GET https://openrouter.ai/api/v1/key`, then `/api/v1/credits` when the key has no limit | API key |
@@ -17,15 +17,19 @@ Any other provider can be added with a shell command that prints JSON, see [Cust
 
 ### Claude
 
-Claude Code sends plan usage to whatever it runs as its status line, and that is the only source Meter reads: `rate_limits.five_hour` and `rate_limits.seven_day` with `used_percentage` and `resets_at`, plus the per-model weekly windows. Nothing is read from Claude.app's own cache, and nothing is read from Claude Code's credentials.
-
-Meter writes a settings file of its own at `~/Library/Application Support/Mersu Meter/claude-statusline.json`. Start Claude Code with it and usage arrives from then on:
+Meter asks Claude Code itself, so the numbers are the ones Claude Code got from Anthropic:
 
 ```bash
-claude --settings "$HOME/Library/Application Support/Mersu Meter/claude-statusline.json"
+claude -p ok --output-format stream-json --verbose --no-session-persistence
 ```
 
-That costs no tokens, runs locally, and leaves `~/.claude` untouched. Claude Code needs its own sign-in for this (`claude auth login`), separate from Claude.app.
+The stream carries a `rate_limit_info` event with `unifiedWindows.five_hour` and `unifiedWindows.seven_day`, each with `utilization` and `resetsAt`. Meter reads only that event. It does not touch `~/.claude`, does not write a settings file of yours, and never reads a credential: Claude Code does its own request and reports what the response said.
+
+That request counts as usage, so Meter spends it only when you ask: when the app starts, when you open the panel, and when you press refresh. Background refreshes read the last answer instead. Answers are reused for 5 minutes, and repeated clicks within 30 seconds reuse the same one.
+
+During an interactive Claude Code session Meter also reads the free status line, which refreshes every 60 seconds and wins over a stale probe answer. Meter writes a settings file of its own at `~/Library/Application Support/Mersu Meter/claude-statusline.json`; starting a session with `claude --settings "$HOME/Library/Application Support/Mersu Meter/claude-statusline.json"` keeps the menu bar current for no tokens at all.
+
+The Claude Code CLI has to be signed in (`claude auth login`), which is separate from signing in to Claude.app.
 
 ### API keys
 

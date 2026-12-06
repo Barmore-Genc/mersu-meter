@@ -1,9 +1,15 @@
 import Foundation
 
+struct LoadContext: Sendable {
+    /// Whether reading this provider may spend a request. Background refreshes
+    /// leave it off so the meter does not charge the plan it measures.
+    var probe: Bool = false
+}
+
 protocol UsageProvider: Sendable {
     var id: String { get }
     var name: String { get }
-    func load() async throws -> ProviderReading
+    func load(_ context: LoadContext) async throws -> ProviderReading
 }
 
 // MARK: - Configuration
@@ -118,7 +124,7 @@ struct TokenProvider: UsageProvider {
     let name: String
     let kind: String
 
-    func load() async throws -> ProviderReading {
+    func load(_ context: LoadContext) async throws -> ProviderReading {
         guard let token = TokenStore.token(for: id), !token.isEmpty else {
             throw MeterError.noData("No API key yet. Add one in Settings.")
         }
@@ -290,21 +296,49 @@ struct TokenProvider: UsageProvider {
 
 // MARK: - Claude
 
-/// Claude Code hands usage to its status line; nothing is read from Claude.app.
+enum ClaudeLimits {
+    struct Spec {
+        let key: String
+        let short: String
+        let label: String
+        let period: TimeInterval
+    }
+
+    static let specs: [Spec] = [
+        Spec(key: "five_hour", short: "5h", label: "Session", period: 5 * 3600),
+        Spec(key: "seven_day", short: "wk", label: "Week", period: 7 * 86_400),
+        Spec(key: "seven_day_opus", short: "opus", label: "Week · Opus", period: 7 * 86_400),
+        Spec(key: "seven_day_sonnet", short: "sonnet", label: "Week · Sonnet", period: 7 * 86_400),
+    ]
+}
+
 struct ClaudeProvider: UsageProvider {
     let id: String
     let name: String
 
-    func load() async throws -> ProviderReading {
-        try ClaudeStatuslineProvider.read()
+    private static let cacheIsFreshFor: TimeInterval = 300
+
+    func load(_ context: LoadContext) async throws -> ProviderReading {
+        if let cached = try? ClaudeStatuslineProvider.read(),
+           let captured = cached.capturedAt,
+           Date().timeIntervalSince(captured) < Self.cacheIsFreshFor {
+            return cached
+        }
+
+        if context.probe, let cli = CLI.locate(), let probed = await ClaudeProbe.read(cli: cli) {
+            return probed
+        }
+
+        return try ClaudeStatuslineProvider.read()
     }
 }
 
+/// Claude Code hands usage to its status line whenever an interactive session runs.
 struct ClaudeStatuslineProvider: UsageProvider {
     let id: String
     let name: String
 
-    func load() async throws -> ProviderReading { try Self.read() }
+    func load(_ context: LoadContext) async throws -> ProviderReading { try Self.read() }
 
     static func read() throws -> ProviderReading {
         let url = Paths.statuslineCache
@@ -312,15 +346,9 @@ struct ClaudeStatuslineProvider: UsageProvider {
             throw MeterError.noData("No message from Claude Code yet.")
         }
         let limits = root["rate_limits"] as? [String: Any] ?? [:]
-        let specs: [(key: String, short: String, label: String, period: TimeInterval)] = [
-            ("five_hour", "5h", "Session", 5 * 3600),
-            ("seven_day", "wk", "Week", 7 * 86_400),
-            ("seven_day_opus", "opus", "Week · Opus", 7 * 86_400),
-            ("seven_day_sonnet", "sonnet", "Week · Sonnet", 7 * 86_400),
-        ]
 
         var windows: [UsageWindow] = []
-        for spec in specs {
+        for spec in ClaudeLimits.specs {
             guard let bucket = limits[spec.key] as? [String: Any],
                   let used = number(bucket["used_percentage"]) else { continue }
             windows.append(UsageWindow(
@@ -349,7 +377,7 @@ struct CommandProvider: UsageProvider {
     let capturedAtPath: String?
     let windows: [WindowSpec]
 
-    func load() async throws -> ProviderReading {
+    func load(_ context: LoadContext) async throws -> ProviderReading {
         let command = self.command
         let data = try await Task.detached(priority: .utility) {
             try runShell(command)
