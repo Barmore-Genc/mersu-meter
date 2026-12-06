@@ -50,6 +50,10 @@ open "build/Mersu Meter.app"
 
 The bundle is ad-hoc signed, which is enough for login items and Keychain items on this machine.
 
+## Power
+
+On battery the app refreshes at most once every ten minutes, whatever `refreshSeconds` says. Opening the panel or pressing refresh still reads straight away, and plugging in or unplugging switches the interval without a relaunch.
+
 ## Logs
 
 Right-click the menu bar icon and choose Logs… for what the app did: where it found the Claude Code CLI, what a probe returned, the status of each request, and any Keychain or login item error. Every line is scrubbed before it is written, so a key or anything shaped like a token reads as `<redacted:…>`.

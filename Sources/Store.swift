@@ -94,6 +94,10 @@ final class Store: ObservableObject {
         }
         cliPath = CLI.locate()
         Log.info("claude code cli: \(cliPath ?? "not found")")
+        Power.observe { [weak self] in
+            Task { @MainActor in self?.powerChanged() }
+        }
+        Log.info("power: \(Power.onBattery ? "battery" : "adapter")")
         reloadConfig()
         refreshAuth()
     }
@@ -105,11 +109,25 @@ final class Store: ObservableObject {
         Log.info("config: \(config.providers.map(\.kind).joined(separator: ", ")) every \(Int(config.refreshSeconds ?? 60))s")
 
         timer?.invalidate()
-        let interval = max(15, config.refreshSeconds ?? 60)
+        schedule()
+        refresh(probe: true)
+    }
+
+    /// On battery the timer waits at least ten minutes, and an explicit refresh
+    /// still asks right away.
+    private func schedule() {
+        timer?.invalidate()
+        let configured = max(15, config.refreshSeconds ?? 60)
+        let interval = Power.onBattery ? max(configured, 600) : configured
+        Log.info("timer: every \(Int(interval))s\(Power.onBattery ? " on battery" : "")")
         timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refresh() }
         }
-        refresh(probe: true)
+    }
+
+    private func powerChanged() {
+        Log.info("power: \(Power.onBattery ? "battery" : "adapter")")
+        schedule()
     }
 
     func refresh(probe: Bool = false) {
