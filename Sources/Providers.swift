@@ -104,13 +104,6 @@ struct APICatalog {
 
     static let all: [Spec] = [
         Spec(
-            kind: "synthetic",
-            name: "Synthetic",
-            endpoint: "https://api.synthetic.new/v2/quotas",
-            docs: "https://dev.synthetic.new/docs/synthetic/quotas",
-            keyHint: "API key from synthetic.new"
-        ),
-        Spec(
             kind: "opencode",
             name: "OpenCode Go",
             endpoint: "https://opencode.ai/inference/go/v1/usage",
@@ -123,6 +116,13 @@ struct APICatalog {
             endpoint: "https://openrouter.ai/api/v1/key",
             docs: "https://openrouter.ai/settings/keys",
             keyHint: "sk-or-v1-… key"
+        ),
+        Spec(
+            kind: "synthetic",
+            name: "Synthetic.new",
+            endpoint: "https://api.synthetic.new/v2/quotas",
+            docs: "https://dev.synthetic.new/docs/synthetic/quotas",
+            keyHint: "API key from synthetic.new"
         ),
     ]
 

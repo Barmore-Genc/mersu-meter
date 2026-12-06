@@ -11,9 +11,22 @@ struct SettingsView: View {
                 ClaudeSection(store: store)
             }
 
-            Section("API keys") {
-                ForEach(APICatalog.all) { spec in
+            ForEach(APICatalog.all) { spec in
+                Section(spec.name) {
                     KeyRow(spec: spec, store: store, draft: binding(for: spec.kind))
+                }
+            }
+
+            if store.states.count > 1 {
+                Section("Menu bar") {
+                    Picker("Shows", selection: Binding(
+                        get: { store.menuBarProviderID ?? store.states.first?.id ?? "" },
+                        set: { store.menuBarProviderID = $0 }
+                    )) {
+                        ForEach(store.states) { state in
+                            Text(state.name).tag(state.id)
+                        }
+                    }
                 }
             }
 
@@ -89,10 +102,12 @@ private struct ClaudeSection: View {
                     .foregroundStyle(.tertiary)
             }
 
-            Text("This just helps you log into Claude Code CLI. You can also log in via terminal yourself.")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            if store.signedIn != true {
+                Text("This just helps you log into Claude Code CLI. You can also log in via terminal yourself.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .padding(.vertical, 2)
     }
@@ -113,14 +128,12 @@ private struct KeyRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(spec.name)
-                    .font(.system(size: 12, weight: .medium))
-                Spacer()
-                if store.hasToken(spec.kind) {
+            if store.hasToken(spec.kind) {
+                HStack {
                     Text("Key saved")
                         .font(.system(size: 10))
                         .foregroundStyle(.tertiary)
+                    Spacer()
                     Button("Remove") { store.clearToken(kind: spec.kind) }
                         .font(.system(size: 11))
                 }

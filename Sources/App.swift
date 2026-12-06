@@ -10,6 +10,17 @@ enum Meter {
             exit(0)
         }
 
+        if let index = CommandLine.arguments.firstIndex(of: "--login-item") {
+            let enabled = CommandLine.arguments.count > index + 1 && CommandLine.arguments[index + 1] == "on"
+            do {
+                try LaunchAtLogin.set(enabled)
+                print("login item: \(LaunchAtLogin.isEnabled ? "on" : "off")")
+            } catch {
+                print("login item: \(error.localizedDescription)")
+            }
+            exit(0)
+        }
+
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate
@@ -21,7 +32,8 @@ enum Meter {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let store = Store()
-    private let popover = NSPopover()
+    private let panel = StatusPanel()
+    private var panelContent: () -> AnyView = { AnyView(EmptyView()) }
     private let settingsWindow = SettingsWindowController()
     private var statusItem: NSStatusItem!
 
@@ -36,15 +48,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             button.imagePosition = .imageLeft
         }
 
-        popover.contentViewController = NSHostingController(rootView: PanelView(
-            store: store,
-            openSettings: { [weak self] in
-                self?.popover.performClose(nil)
-                self?.openSettings()
-            }
-        ))
-        popover.behavior = .transient
-        popover.animates = false
+        panelContent = { [weak self] in
+            guard let self else { return AnyView(EmptyView()) }
+            return AnyView(PanelView(
+                store: self.store,
+                openSettings: {
+                    self.panel.close()
+                    self.openSettings()
+                }
+            ))
+        }
 
         store.onStatesChange = { [weak self] in self?.updateTitle() }
         store.start()
@@ -71,12 +84,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             showMenu(relativeTo: button)
             return
         }
-        if popover.isShown {
-            popover.performClose(nil)
+        if panel.isVisible {
+            panel.close()
         } else {
             store.refresh()
-            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-            NSApp.activate(ignoringOtherApps: true)
+            panel.show(under: button, content: panelContent())
         }
     }
 

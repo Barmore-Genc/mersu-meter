@@ -23,6 +23,13 @@ final class Store: ObservableObject {
     @Published private(set) var cliPath: String?
     @Published private(set) var signedIn: Bool?
     @Published private(set) var configuredKinds: Set<String> = []
+    @Published var menuBarProviderID: String? = UserDefaults.standard.string(forKey: "menuBarProvider") {
+        didSet {
+            UserDefaults.standard.set(menuBarProviderID, forKey: "menuBarProvider")
+            onStatesChange?()
+        }
+    }
+
     @Published var warningColor: NSColor = Prefs.warningColor() {
         didSet {
             Prefs.setWarningColor(warningColor)
@@ -37,14 +44,21 @@ final class Store: ObservableObject {
     private var config = defaultConfig
     private var timer: Timer?
 
+    var menuBarProvider: ProviderState? {
+        if let menuBarProviderID, let match = states.first(where: { $0.id == menuBarProviderID }) {
+            return match
+        }
+        return states.first { !$0.windows.isEmpty }
+    }
+
     var statusTitle: String {
-        guard let provider = states.first(where: { !$0.windows.isEmpty }) else { return "–" }
+        guard let provider = menuBarProvider, !provider.windows.isEmpty else { return "–" }
         let parts = provider.windows.prefix(2).map { percentText($0.used) }
         return parts.isEmpty ? "–" : parts.joined(separator: " / ")
     }
 
     func statusAttributedTitle(font: NSFont) -> NSAttributedString {
-        guard let provider = states.first(where: { !$0.windows.isEmpty }) else {
+        guard let provider = menuBarProvider, !provider.windows.isEmpty else {
             return NSAttributedString(string: "–", attributes: [
                 .font: font,
                 .foregroundColor: NSColor.secondaryLabelColor,
@@ -56,7 +70,7 @@ final class Store: ObservableObject {
             if index > 0 {
                 title.append(NSAttributedString(string: " / ", attributes: [
                     .font: font,
-                    .foregroundColor: NSColor.tertiaryLabelColor,
+                    .foregroundColor: NSColor.labelColor.withAlphaComponent(0.5),
                 ]))
             }
             title.append(NSAttributedString(string: percentText(window.used), attributes: [
