@@ -37,7 +37,7 @@ struct PanelView: View {
                 Button {
                     store.refresh(probe: true)
                 } label: {
-                    Image(systemName: "arrow.clockwise")
+                    RefreshGlyph(spinning: store.refreshing)
                 }
                 .buttonStyle(.borderless)
                 .help("Refresh")
@@ -53,6 +53,29 @@ struct PanelView: View {
         .frame(width: 320)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.08)))
+    }
+}
+
+/// Turns the arrow by the clock rather than by an animation, so it spins as long
+/// as a refresh runs and stops the moment it ends.
+private struct RefreshGlyph: View {
+    let spinning: Bool
+    @State private var startedAt = Date()
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !spinning)) { context in
+            Image(systemName: "arrow.clockwise")
+                .rotationEffect(.degrees(angle(at: context.date)))
+        }
+        .onChange(of: spinning) { _, isSpinning in
+            if isSpinning { startedAt = Date() }
+        }
+    }
+
+    private func angle(at date: Date) -> Double {
+        guard spinning else { return 0 }
+        let turns = date.timeIntervalSince(startedAt) / 0.8
+        return turns.truncatingRemainder(dividingBy: 1) * 360
     }
 }
 

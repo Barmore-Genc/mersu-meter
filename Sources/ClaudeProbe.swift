@@ -106,6 +106,16 @@ enum ClaudeProbe {
         return String(lines.prefix(3).joined(separator: " | ").prefix(300))
     }
 
+    /// Drops everything the probe remembers, so turning Claude Code off does not
+    /// leave numbers behind to show when it comes back on.
+    static func forget() {
+        choiceLock.lock()
+        chosenCLI = nil
+        choiceLock.unlock()
+        store.record(nil)
+        try? FileManager.default.removeItem(at: cacheFile)
+    }
+
     static func lastReading() -> ProviderReading? {
         guard let data = try? Data(contentsOf: cacheFile) else { return nil }
         return parse(data, capturedAt: modificationDate(cacheFile))

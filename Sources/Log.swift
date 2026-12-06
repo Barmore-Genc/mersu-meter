@@ -70,7 +70,9 @@ enum Log {
             .info
         )
         write("support folder: \(Paths.support.path)", .info)
-        refreshSecrets()
+        // Reading the keys goes through the keychain, which can stop to ask the
+        // person, so the menu bar must not wait for it.
+        DispatchQueue.global(qos: .utility).async { refreshSecrets() }
     }
 
     // MARK: - Secrets

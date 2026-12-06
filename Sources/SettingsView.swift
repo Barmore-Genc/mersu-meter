@@ -8,7 +8,7 @@ struct SettingsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                block("Claude") {
+                block("Claude Code") {
                     ClaudeSection(store: store)
                 }
 
@@ -95,47 +95,74 @@ private struct ClaudeSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Circle()
-                    .fill(store.signedIn == true ? Color.green : Color.secondary.opacity(0.4))
-                    .frame(width: 8, height: 8)
-                Text(status)
-                    .font(.system(size: 12))
-
-                Spacer()
-
-                if store.signIn.running {
-                    ProgressView()
-                        .controlSize(.small)
-                    Button("Cancel") { store.signIn.cancel() }
-                        .font(.system(size: 11))
-                } else if store.signedIn != true {
-                    Button("Sign in") { store.signInToClaudeCode() }
-                        .font(.system(size: 11))
-                }
+            Toggle("Show Claude Code usage", isOn: Binding(
+                get: { store.claudeEnabled },
+                set: { store.setClaudeEnabled($0) }
+            ))
+            .onChange(of: store.claudeEnabled) { _, enabled in
+                if !enabled { store.signIn.cancel() }
             }
 
-            if store.signIn.running {
-                ForEach(Array(store.signIn.lines.enumerated()), id: \.offset) { _, line in
-                    Text(line)
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Text("If the browser does not come back, run claude auth login in a terminal.")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.tertiary)
-            }
-
-            if store.signedIn != true {
-                Text("This just helps you log into Claude Code CLI. You can also log in via terminal yourself.")
+            if store.claudeEnabled {
+                signedInRow
+                signInProgress
+                signInHint
+            } else {
+                Text("Meter never looks for Claude Code or asks it for usage while this is off.")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(.vertical, 2)
+    }
+
+    private var signedInRow: some View {
+        HStack(spacing: 8) {
+            Circle()
+                .fill(store.signedIn == true ? Color.green : Color.secondary.opacity(0.4))
+                .frame(width: 8, height: 8)
+            Text(status)
+                .font(.system(size: 12))
+
+            Spacer()
+
+            if store.signIn.running {
+                ProgressView()
+                    .controlSize(.small)
+                Button("Cancel") { store.signIn.cancel() }
+                    .font(.system(size: 11))
+            } else if store.signedIn != true {
+                Button("Sign in") { store.signInToClaudeCode() }
+                    .font(.system(size: 11))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var signInProgress: some View {
+        if store.signIn.running {
+            ForEach(Array(store.signIn.lines.enumerated()), id: \.offset) { _, line in
+                Text(line)
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Text("If the browser does not come back, run claude auth login in a terminal.")
+                .font(.system(size: 10))
+                .foregroundStyle(.tertiary)
+        }
+    }
+
+    @ViewBuilder
+    private var signInHint: some View {
+        if store.signedIn != true {
+            Text("This just helps you log into Claude Code CLI. You can also log in via terminal yourself.")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     private var status: String {

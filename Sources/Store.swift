@@ -25,6 +25,7 @@ final class Store: ObservableObject {
     @Published private(set) var cliPath: String?
     @Published private(set) var signedIn: Bool?
     @Published private(set) var configuredKinds: Set<String> = []
+    @Published private(set) var claudeEnabled = Prefs.claudeEnabled
     @Published private(set) var launchAtLoginEnabled = LaunchAtLogin.isEnabled
 
     @Published var menuBarProviderID: String? = UserDefaults.standard.string(forKey: "menuBarProvider") {
@@ -86,14 +87,18 @@ final class Store: ObservableObject {
     }
 
     func start() {
-        do {
-            let url = try ClaudeLaunch.writeSettingsFile()
-            Log.info("settings file for Claude Code sessions: \(url.path), status line \(ClaudeLaunch.command)")
-        } catch {
-            Log.error("could not write the status line settings file, \(error.localizedDescription)")
+        if claudeEnabled {
+            do {
+                let url = try ClaudeLaunch.writeSettingsFile()
+                Log.info("settings file for Claude Code sessions: \(url.path), status line \(ClaudeLaunch.command)")
+            } catch {
+                Log.error("could not write the status line settings file, \(error.localizedDescription)")
+            }
+            cliPath = CLI.locate()
+            Log.info("claude code cli: \(cliPath ?? "not found")")
+        } else {
+            Log.info("claude: off, not looking for Claude Code")
         }
-        cliPath = CLI.locate()
-        Log.info("claude code cli: \(cliPath ?? "not found")")
         Power.observe { [weak self] in
             Task { @MainActor in self?.powerChanged() }
         }
@@ -104,13 +109,47 @@ final class Store: ObservableObject {
 
     func reloadConfig() {
         config = loadConfig()
-        providers = makeProviders(config)
-        configuredKinds = Set(config.providers.map(\.kind))
-        Log.info("config: \(config.providers.map(\.kind).joined(separator: ", ")) every \(Int(config.refreshSeconds ?? 60))s")
+        let entries = config.providers.filter { claudeEnabled || $0.kind != "claude" }
+        providers = makeProviders(MeterConfig(refreshSeconds: config.refreshSeconds, providers: entries))
+        configuredKinds = Set(entries.map(\.kind))
+        let known = Set(providers.map(\.id))
+        states.removeAll { !known.contains($0.id) }
+        onStatesChange?()
+        let kinds = entries.map(\.kind).joined(separator: ", ")
+        Log.info("config: \(kinds.isEmpty ? "nothing to watch" : kinds) every \(Int(config.refreshSeconds ?? 60))s")
 
         timer?.invalidate()
         schedule()
         refresh(probe: true)
+    }
+
+    func setClaudeEnabled(_ enabled: Bool) {
+        guard enabled != claudeEnabled else { return }
+        claudeEnabled = enabled
+        Prefs.claudeEnabled = enabled
+        banner = nil
+
+        var config = storedConfig() ?? defaultConfig
+        if enabled {
+            if !config.providers.contains(where: { $0.kind == "claude" }) {
+                config.providers.insert(ProviderConfig(kind: "claude", id: "claude", name: "Claude"), at: 0)
+                saveConfig(config)
+            }
+            Log.info("claude: on")
+            cliPath = CLI.locate()
+            Log.info("claude code cli: \(cliPath ?? "not found")")
+            if (try? ClaudeLaunch.writeSettingsFile()) == nil {
+                Log.error("could not write the status line settings file")
+            }
+            signedIn = nil
+            refreshAuth()
+        } else {
+            Log.info("claude: off, not polling it")
+            ClaudeProbe.forget()
+            cliPath = nil
+            signedIn = nil
+        }
+        reloadConfig()
     }
 
     /// On battery the timer waits at least ten minutes, and an explicit refresh
@@ -131,12 +170,19 @@ final class Store: ObservableObject {
     }
 
     func refresh(probe: Bool = false) {
-        guard !refreshing, !providers.isEmpty else { return }
+        guard !refreshing else { return }
+        guard !providers.isEmpty else {
+            states = []
+            lastRefresh = Date()
+            onStatesChange?()
+            return
+        }
         refreshing = true
         let providers = self.providers
         let context = LoadContext(probe: probe)
         let started = Date()
-        Log.info("refresh: \(providers.count) providers, \(probe ? "may ask Claude Code" : "local only")")
+        let asksClaude = probe && configuredKinds.contains("claude")
+        Log.info("refresh: \(providers.count) providers, \(asksClaude ? "may ask Claude Code" : "local only")")
 
         Task {
             var loaded: [String: ProviderState] = [:]
@@ -150,15 +196,21 @@ final class Store: ObservableObject {
             }
             self.states = providers.map { loaded[$0.id] ?? ProviderState(id: $0.id, name: $0.name) }
             self.lastRefresh = Date()
-            self.refreshing = false
             Log.info("refresh: done in \(seconds(since: started)), menu bar \(self.statusTitle)")
+            // A refresh that finishes at once would end the arrow's turn before
+            // anyone sees it, so it keeps turning for a moment either way.
+            let remaining = 0.6 - Date().timeIntervalSince(started)
+            if remaining > 0 {
+                try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
+            }
+            self.refreshing = false
             if self.signedIn != true { self.refreshAuth() }
             self.onStatesChange?()
         }
     }
 
     func refreshAuth() {
-        guard signedIn != true, let cli = ClaudeProbe.workingCLI ?? cliPath else { return }
+        guard claudeEnabled, signedIn != true, let cli = ClaudeProbe.workingCLI ?? cliPath else { return }
         Task {
             let signedIn = await Task.detached(priority: .utility) {
                 ClaudeAuth.isSignedIn(cli: cli)
@@ -168,6 +220,7 @@ final class Store: ObservableObject {
     }
 
     func signInToClaudeCode() {
+        guard claudeEnabled else { return }
         guard let cli = ClaudeProbe.workingCLI ?? cliPath else {
             banner = "Claude Code was not found. Install it, or open Claude once so its copy of the CLI is available."
             return
