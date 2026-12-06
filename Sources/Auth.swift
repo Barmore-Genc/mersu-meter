@@ -2,14 +2,55 @@ import AppKit
 import Foundation
 
 enum CLI {
-    static func locate() -> String? {
-        if let output = try? runShell("command -v claude"),
-           let path = String(data: output, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !path.isEmpty {
-            return path
-        }
+    private static let lock = NSLock()
+    private static var cached: String?
 
-        // Claude.app ships its own CLI, newest first, so an install is not required.
+    static func locate() -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        if let cached { return cached }
+        cached = search()
+        return cached
+    }
+
+    private static func search() -> String? {
+        if let path = fromLoginShell() { return path }
+        for candidate in installLocations {
+            if FileManager.default.isExecutableFile(atPath: candidate) { return candidate }
+        }
+        return fromClaudeApp()
+    }
+
+    /// A window-less app inherits launchd's PATH, which has none of the places
+    /// people install the CLI into. The login shell knows where, so ask it.
+    private static func fromLoginShell() -> String? {
+        let shell = ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
+        guard let output = try? runShell("'\(shell)' -lc 'command -v claude'", timeout: 20),
+              let path = String(data: output, encoding: .utf8)?
+                  .split(separator: "\n").last.map(String.init)?
+                  .trimmingCharacters(in: .whitespaces),
+              !path.isEmpty,
+              FileManager.default.isExecutableFile(atPath: path) else { return nil }
+        return path
+    }
+
+    private static var installLocations: [String] {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        return [
+            "/opt/homebrew/bin/claude",
+            "/usr/local/bin/claude",
+            "\(home)/.local/bin/claude",
+            "\(home)/.claude/local/claude",
+            "\(home)/.bun/bin/claude",
+            "\(home)/.volta/bin/claude",
+            "\(home)/.npm-global/bin/claude",
+            "\(home)/.local/share/mise/shims/claude",
+            "\(home)/.asdf/shims/claude",
+        ]
+    }
+
+    /// Claude.app ships its own CLI, newest first, so an install is not required.
+    private static func fromClaudeApp() -> String? {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Claude/claude-code")
         guard let versions = try? FileManager.default.contentsOfDirectory(atPath: base.path) else { return nil }

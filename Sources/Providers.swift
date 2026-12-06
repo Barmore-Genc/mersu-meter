@@ -326,10 +326,14 @@ struct ClaudeProvider: UsageProvider {
         }
 
         var failure: String?
-        if context.probe, let cli = CLI.locate() {
-            switch await ClaudeProbe.read(cli: cli) {
-            case .reading(let reading): return reading
-            case .failure(let reason): failure = reason
+        if context.probe {
+            if let cli = CLI.locate() {
+                switch await ClaudeProbe.read(cli: cli) {
+                case .reading(let reading): return reading
+                case .failure(let reason): failure = reason
+                }
+            } else {
+                failure = "Claude Code was not found on this Mac. Install the Claude Code CLI, then press refresh."
             }
         }
 
