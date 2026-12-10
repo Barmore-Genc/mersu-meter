@@ -7,6 +7,9 @@ enum Idle {
     /// Long enough to cover reading a page or watching something.
     static let threshold: TimeInterval = 10 * 60
 
+    /// How long ago the last keystroke or click was, keyboard and mouse both. It
+    /// says when, never what, so it needs no Input Monitoring or Accessibility
+    /// permission the way an event tap or a global monitor would.
     static var seconds: TimeInterval {
         CGEventSource.secondsSinceLastEventType(
             .combinedSessionState,
