@@ -59,6 +59,14 @@ final class Store: ObservableObject {
     @Published private(set) var signedIn: Bool?
     @Published private(set) var claudeEnabled = Prefs.claudeEnabled
     @Published private(set) var launchAtLoginEnabled = LaunchAtLogin.isEnabled
+    /// Shown in the menu bar, so a meter that wrongly thinks the Mac is asleep or
+    /// locked says so, and a click puts it right again.
+    @Published private(set) var away = false {
+        didSet { if away != oldValue { onStatesChange?() } }
+    }
+    @Published private(set) var displayOff = false {
+        didSet { if displayOff != oldValue { onStatesChange?() } }
+    }
 
     @Published var menuBarProviderID: String? = UserDefaults.standard.string(forKey: "menuBarProvider") {
         didSet {
@@ -83,8 +91,18 @@ final class Store: ObservableObject {
     /// When a window's used share last moved, which is how the meter knows someone
     /// is working and worth watching closely.
     private var lastChange: Date?
-    private var wasAway = false
-    private var displayOff = false
+
+    var iconName: String {
+        if displayOff { return "lock.fill" }
+        if away { return "zzz" }
+        return "gauge.with.dots.needle.67percent"
+    }
+
+    var iconDescription: String {
+        if displayOff { return "Mersu Meter, screen off" }
+        if away { return "Mersu Meter, nobody at the Mac" }
+        return "Mersu Meter"
+    }
 
     var menuBarProvider: ProviderState? {
         if let menuBarProviderID, let match = states.first(where: { $0.id == menuBarProviderID }) {
@@ -149,7 +167,7 @@ final class Store: ObservableObject {
             Task { @MainActor in self?.powerChanged() }
         }
         Log.info("power: \(Power.onBattery ? "battery" : "adapter")")
-        wasAway = Idle.noOneThere
+        away = Idle.noOneThere
         displayOff = Display.isOff
         Display.observe { [weak self] in
             Task { @MainActor in self?.displayChanged() }
@@ -242,8 +260,8 @@ final class Store: ObservableObject {
     /// reason, and reads again the moment someone is back at the Mac.
     private func idleChanged() -> Bool {
         let away = Idle.noOneThere
-        guard away != wasAway else { return false }
-        wasAway = away
+        guard away != self.away else { return false }
+        self.away = away
         if away {
             Log.info("idle: no input for \(Int(Idle.threshold / 60)) min, reading every \(Int(interval()))s")
             return false
@@ -265,6 +283,23 @@ final class Store: ObservableObject {
         refresh(.woke)
     }
 
+    /// A read you asked for is proof that someone is at the Mac and can see the
+    /// screen, so the flags are dropped and rebuilt from what the system says now.
+    /// A notification that never came cannot pin the meter down forever.
+    private func recheckSleep() {
+        guard displayOff || away else { return }
+        Display.forget()
+        displayOff = Display.isOff
+        away = Idle.noOneThere
+        if displayOff {
+            Log.info("sleep: still think the screen is \(Display.reason)")
+        } else if away {
+            Log.info("sleep: still think nobody is at the Mac")
+        } else {
+            Log.info("sleep: back, reading again")
+        }
+    }
+
     private func powerChanged() {
         Log.info("power: \(Power.onBattery ? "battery" : "adapter")")
         schedule()
@@ -283,6 +318,7 @@ final class Store: ObservableObject {
         let context = LoadContext(probe: trigger.isAsked)
         let started = Date()
         Log.info("refresh: \(providers.count) providers, \(trigger.logText)")
+        if trigger.isAsked { recheckSleep() }
 
         Task {
             var loaded: [String: ProviderState] = [:]

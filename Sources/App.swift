@@ -37,6 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let settingsWindow = SettingsWindowController()
     private let logsWindow = LogsWindowController()
     private var statusItem: NSStatusItem!
+    private var icon: String?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Log.launch()
@@ -45,8 +46,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             button.target = self
             button.action = #selector(statusItemClicked)
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
-            button.image = NSImage(systemSymbolName: "gauge.with.dots.needle.67percent", accessibilityDescription: "Mersu Meter")
-            button.image?.isTemplate = true
             button.imagePosition = .imageLeft
         }
 
@@ -77,6 +76,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let button = statusItem.button else { return }
         let font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
         button.attributedTitle = store.statusAttributedTitle(font: font)
+        if icon != store.iconName {
+            icon = store.iconName
+            button.image = NSImage(systemSymbolName: store.iconName, accessibilityDescription: store.iconDescription)
+                ?? NSImage(systemSymbolName: "gauge.with.dots.needle.67percent", accessibilityDescription: "Mersu Meter")
+            button.image?.isTemplate = true
+        }
     }
 
     private func openSettings() {

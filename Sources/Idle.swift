@@ -28,6 +28,13 @@ enum Display {
 
     static var isOff: Bool { locked || asleep || CGDisplayIsAsleep(CGMainDisplayID()) != 0 }
 
+    /// Drops what the notifications claimed, so the state is rebuilt from the
+    /// display itself.
+    static func forget() {
+        locked = false
+        asleep = false
+    }
+
     static var reason: String {
         if locked { return "locked" }
         if asleep || CGDisplayIsAsleep(CGMainDisplayID()) != 0 { return "asleep" }

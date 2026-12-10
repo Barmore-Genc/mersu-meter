@@ -72,6 +72,8 @@ The meter reads on a timer that follows how much the numbers are moving. A windo
 
 A Mac nobody has touched for ten minutes is read every quarter hour, and every half hour on battery. A locked or sleeping screen gets no reads at all, and the meter reads once when the screen comes back, since that is when the numbers have moved and can be seen.
 
+The menu bar icon says which of the two is happening: `zzz` while nobody is at the Mac, a lock while the screen is off. Opening the panel or pressing refresh throws both flags away and reads them again from the system, so a notification that never arrived cannot leave the icon stuck.
+
 `refreshSeconds` in `providers.json` is a floor on all of them, so a bigger number makes every case slower. Opening the panel or pressing refresh reads straight away whatever the timer says, and plugging in or unplugging changes the intervals without a relaunch.
 
 A quiet meter therefore runs nothing between readings, and a meter in use is never more than a minute behind.
