@@ -336,16 +336,16 @@ struct ClaudeProvider: UsageProvider {
         var failure: String?
         if context.probe {
             Log.info("claude: probing, status line cache \(statusline == nil ? "missing" : "stale")")
-            switch await ClaudeProbe.usingBestCLI() {
+            switch await ClaudeProbe.usingBestCLI(paying: true) {
             case .reading(let reading): return reading
             case .failure(let reason): failure = reason
             case .unsupported(let reason): failure = reason
             }
         } else if Self.backgroundProbeDue(newest) {
             // A meter that only moves when it is clicked cannot warn about a limit
-            // reached in another window, so a stale reading is worth one request.
+            // reached in another window, and `/usage` costs nothing to run.
             Log.info("claude: probing, the newest reading is \(newest?.capturedAt.map { ageText($0) } ?? "missing")")
-            switch await ClaudeProbe.usingBestCLI() {
+            switch await ClaudeProbe.usingBestCLI(paying: false) {
             case .reading(let reading): return reading
             case .failure(let reason): failure = reason
             case .unsupported(let reason): failure = reason

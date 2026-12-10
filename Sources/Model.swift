@@ -1,6 +1,6 @@
 import Foundation
 
-struct UsageWindow: Identifiable, Sendable {
+struct UsageWindow: Identifiable, Sendable, Codable {
     let id: String
     let short: String
     let label: String
@@ -50,7 +50,7 @@ extension UsageWindow {
     }
 }
 
-struct ProviderReading: Sendable {
+struct ProviderReading: Sendable, Codable {
     var windows: [UsageWindow]
     var capturedAt: Date?
     var source: String?

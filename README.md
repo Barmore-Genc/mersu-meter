@@ -8,7 +8,7 @@ Built for macOS 14 and later. Single Swift target, no dependencies.
 
 | Provider | Source | Needs |
 | --- | --- | --- |
-| Claude | Claude Code, in print mode, or its status line | Claude Code signed in |
+| Claude | Claude Code's own `/usage`, or its status line | Claude Code signed in |
 | Synthetic | `GET https://api.synthetic.new/v2/quotas` | API key |
 | OpenCode Go | `GET https://opencode.ai/inference/go/v1/usage` (falls back to `/zen/go/v1/usage`) | API key |
 | OpenRouter | `GET https://openrouter.ai/api/v1/key`, then `/api/v1/credits` when the key has no limit | API key |
@@ -19,15 +19,23 @@ Synthetic never resets its weekly allowance. It hands back a couple of percent a
 
 ### Claude
 
-Meter asks Claude Code itself, so the numbers are the ones Claude Code got from Anthropic:
+Meter asks Claude Code itself, so the numbers are the ones Claude Code got from Anthropic. It runs `/usage`, which Claude Code answers from its own signed-in session:
+
+```bash
+claude -p "/usage" --no-session-persistence --output-format json
+```
+
+That command never reaches a model. The envelope it prints says `num_turns: 0` and `total_cost_usd: 0`, and its `result` text is the same lines the `/usage` panel shows: the session, the week, and any per-model week. Meter reads only that text. It does not touch `~/.claude`, does not write a settings file of yours, and never reads a credential: Claude Code does its own request and reports what the response said.
+
+Because a reading costs nothing, Meter runs it at launch, when you open the panel, when you press refresh, and in the background every five minutes. A status line that is running keeps the reading current in between.
+
+A copy of Claude Code too old to print plan limits from `/usage` falls back to a print-mode request:
 
 ```bash
 claude -p ok --output-format stream-json --verbose --no-session-persistence
 ```
 
-The stream carries a `rate_limit_info` event with `unifiedWindows.five_hour` and `unifiedWindows.seven_day`, each with `utilization` and `resetsAt`. Meter reads only that event. It does not touch `~/.claude`, does not write a settings file of yours, and never reads a credential: Claude Code does its own request and reports what the response said.
-
-That request counts as usage, so Meter spaces the requests out: at launch, when you open the panel, when you press refresh, and in the background only once the reading it has is five minutes old. A status line that is running keeps the reading fresh on its own, and then Meter makes no request. Clicks within 30 seconds of a probe reuse its answer.
+That one counts as usage: its stream carries a `rate_limit_info` event with `unifiedWindows.five_hour` and `unifiedWindows.seven_day`. Meter spends it only when you ask, at launch, on opening the panel or on refresh, and never in the background. Clicks within 30 seconds of a reading reuse it.
 
 During an interactive Claude Code session Meter also reads the free status line, which refreshes every 60 seconds and wins over a stale probe answer. Meter writes a settings file of its own at `~/Library/Application Support/Mersu Meter/claude-statusline.json`; starting a session with `claude --settings "$HOME/Library/Application Support/Mersu Meter/claude-statusline.json"` keeps the menu bar current for no tokens at all.
 

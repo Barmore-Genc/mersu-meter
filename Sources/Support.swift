@@ -124,10 +124,18 @@ func runShell(_ command: String, stdin: Data? = nil, timeout: TimeInterval = 20)
 }
 
 @discardableResult
-func runCommand(_ command: String, stdin: Data? = nil, timeout: TimeInterval = 20) throws -> (data: Data, status: Int32) {
+func runCommand(
+    _ command: String,
+    stdin: Data? = nil,
+    timeout: TimeInterval = 20,
+    environment: [String: String]? = nil
+) throws -> (data: Data, status: Int32) {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/bin/sh")
     process.arguments = ["-c", command]
+    if let environment {
+        process.environment = environment
+    }
     let stdout = Pipe()
     process.standardOutput = stdout
     process.standardError = FileHandle.nullDevice
