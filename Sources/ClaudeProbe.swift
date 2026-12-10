@@ -162,7 +162,8 @@ enum ClaudeProbe {
         let isError = envelope["is_error"] as? Bool ?? false
         let turns = number(envelope["num_turns"]) ?? 0
         let cost = number(envelope["total_cost_usd"]) ?? 0
-        Log.info("usage: \(isError ? "error" : "ok"), \(Int(turns)) turns, \(dollars(cost))")
+        let local = envelope["local_command"] as? String
+        Log.info("usage: \(isError ? "error" : "ok"), \(local.map { "handled as \($0)" } ?? "not a local command"), \(Int(turns)) turns, \(dollars(cost))")
         if turns > 0 {
             Log.warn("usage: this copy sent /usage through a model, so it will not run in the background")
             noteUsageCharge()
