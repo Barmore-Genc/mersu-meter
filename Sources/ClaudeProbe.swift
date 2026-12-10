@@ -18,6 +18,16 @@ enum ClaudeProbe {
 
     private static let store = ProbeStore()
 
+    /// How stale a reading may get before a background refresh spends a request
+    /// on a new one. A handful of tiny requests an hour keeps the menu bar close
+    /// enough behind a shared plan that it warns before Claude does.
+    static let backgroundInterval: TimeInterval = 300
+
+    static func backgroundProbeDue() -> Bool {
+        guard let since = store.secondsSinceLastAttempt() else { return true }
+        return since >= backgroundInterval
+    }
+
     private static let choiceLock = NSLock()
     private static var chosenCLI: String?
 
@@ -35,6 +45,7 @@ enum ClaudeProbe {
         let candidates = CLI.candidates()
         guard !candidates.isEmpty else {
             Log.warn("probe: no Claude Code CLI on this Mac")
+            store.record(nil)
             return .unsupported("Claude Code was not found on this Mac. Install the Claude Code CLI, then press refresh.")
         }
 
@@ -166,6 +177,13 @@ private final class ProbeStore: @unchecked Sendable {
         defer { lock.unlock() }
         guard let lastAttempt, Date().timeIntervalSince(lastAttempt) < seconds else { return nil }
         return lastReading
+    }
+
+    func secondsSinceLastAttempt() -> TimeInterval? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let lastAttempt else { return nil }
+        return Date().timeIntervalSince(lastAttempt)
     }
 
     func record(_ reading: ProviderReading?) {

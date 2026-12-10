@@ -27,7 +27,7 @@ claude -p ok --output-format stream-json --verbose --no-session-persistence
 
 The stream carries a `rate_limit_info` event with `unifiedWindows.five_hour` and `unifiedWindows.seven_day`, each with `utilization` and `resetsAt`. Meter reads only that event. It does not touch `~/.claude`, does not write a settings file of yours, and never reads a credential: Claude Code does its own request and reports what the response said.
 
-That request counts as usage, so Meter spends it only when you ask: when the app starts, when you open the panel, and when you press refresh. Background refreshes read the last answer instead. Answers are reused for 5 minutes, and repeated clicks within 30 seconds reuse the same one.
+That request counts as usage, so Meter spaces the requests out: at launch, when you open the panel, when you press refresh, and in the background only once the reading it has is five minutes old. A status line that is running keeps the reading fresh on its own, and then Meter makes no request. Clicks within 30 seconds of a probe reuse its answer.
 
 During an interactive Claude Code session Meter also reads the free status line, which refreshes every 60 seconds and wins over a stale probe answer. Meter writes a settings file of its own at `~/Library/Application Support/Mersu Meter/claude-statusline.json`; starting a session with `claude --settings "$HOME/Library/Application Support/Mersu Meter/claude-statusline.json"` keeps the menu bar current for no tokens at all.
 

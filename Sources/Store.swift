@@ -181,7 +181,7 @@ final class Store: ObservableObject {
         let providers = self.providers
         let context = LoadContext(probe: probe)
         let started = Date()
-        let asksClaude = probe && configuredKinds.contains("claude")
+        let asksClaude = configuredKinds.contains("claude") && (probe || ClaudeProbe.backgroundProbeDue())
         Log.info("refresh: \(providers.count) providers, \(asksClaude ? "may ask Claude Code" : "local only")")
 
         Task {

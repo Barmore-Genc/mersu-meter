@@ -330,9 +330,21 @@ struct ClaudeProvider: UsageProvider {
             return statusline
         }
 
+        let known = [statusline, ClaudeProbe.lastReading()].compactMap { $0 }
+        let newest = known.max { ($0.capturedAt ?? .distantPast) < ($1.capturedAt ?? .distantPast) }
+
         var failure: String?
         if context.probe {
             Log.info("claude: probing, status line cache \(statusline == nil ? "missing" : "stale")")
+            switch await ClaudeProbe.usingBestCLI() {
+            case .reading(let reading): return reading
+            case .failure(let reason): failure = reason
+            case .unsupported(let reason): failure = reason
+            }
+        } else if Self.backgroundProbeDue(newest) {
+            // A meter that only moves when it is clicked cannot warn about a limit
+            // reached in another window, so a stale reading is worth one request.
+            Log.info("claude: probing, the newest reading is \(newest?.capturedAt.map { ageText($0) } ?? "missing")")
             switch await ClaudeProbe.usingBestCLI() {
             case .reading(let reading): return reading
             case .failure(let reason): failure = reason
@@ -342,12 +354,20 @@ struct ClaudeProvider: UsageProvider {
             Log.info("claude: background refresh, reading what is already known")
         }
 
-        let known = [statusline, ClaudeProbe.lastReading()].compactMap { $0 }
-        if let newest = known.max(by: { ($0.capturedAt ?? .distantPast) < ($1.capturedAt ?? .distantPast) }) {
+        if let newest {
             Log.warn("claude: showing the reading from \(newest.capturedAt.map { ageText($0) } ?? "an unknown time")")
             return newest
         }
         throw MeterError.noData(failure ?? "No message from Claude Code yet.")
+    }
+
+    /// Asks from the background only when what is known has gone stale, and only
+    /// as often as the probe itself allows, so a failing probe is not retried on
+    /// every tick.
+    private static func backgroundProbeDue(_ newest: ProviderReading?) -> Bool {
+        guard ClaudeProbe.backgroundProbeDue() else { return false }
+        guard let captured = newest?.capturedAt else { return true }
+        return Date().timeIntervalSince(captured) >= ClaudeProbe.backgroundInterval
     }
 }
 
