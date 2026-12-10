@@ -10,12 +10,6 @@ enum StatuslineTap {
             Log.flush()
             return
         }
-        do {
-            try input.write(to: Paths.statuslineCache, options: .atomic)
-        } catch {
-            Log.error("status line tap: could not save the payload, \(error.localizedDescription)")
-        }
-
         let segment = segment(from: input)
         Log.info("status line tap: \(input.count) bytes, \(segment ?? "no rate limits")")
         let previous = previousCommandOutput(stdin: input)

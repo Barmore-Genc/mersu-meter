@@ -1,38 +1,35 @@
 import Foundation
 
-/// Reads the plan limits Claude Code reports about itself. Its `/usage` command is
-/// local: Claude Code answers it from its own signed-in session and the text it
-/// prints never went to a model, so a reading costs nothing. Only the CLI copies
-/// that print no limits from `/usage` fall back to a print-mode request, which
-/// does count as usage, and that fallback runs only when someone asks.
+/// Reads the plan limits Claude Code reports about itself, from its `/usage`
+/// command. That command is local: Claude Code answers it from its own signed-in
+/// session with no model turn, so a reading costs nothing and is fast enough to
+/// take whenever the meter wants one. Nothing is kept on disk between readings;
+/// a reading that cannot be taken is reported as an error, never stood in for by
+/// an older one.
+///
+/// The one exception is a copy too old to print limits from `/usage`: it falls
+/// back to a print-mode request, which does count as usage, and that runs only
+/// when someone asks.
 enum ClaudeProbe {
     enum Outcome {
         case reading(ProviderReading)
-        /// The CLI works, but cannot be read right now, like a signed-out one.
-        case failure(String)
+        /// The CLI answered, but has nothing to report, like a signed-out one.
+        case failure(short: String, detail: String)
         /// This CLI cannot answer at all, so another copy is worth trying.
-        case unsupported(String)
-    }
-
-    /// The last good reading stays on disk, so a failed probe shows the numbers
-    /// from before with their age instead of an empty panel.
-    static var cacheFile: URL { Paths.support.appendingPathComponent("claude-probe.json") }
-
-    private static let store = ProbeStore()
-
-    /// How stale a reading may get before a background refresh runs `/usage` again.
-    static let backgroundInterval: TimeInterval = 300
-
-    static func backgroundProbeDue() -> Bool {
-        guard let since = store.secondsSinceLastAttempt() else { return true }
-        return since >= backgroundInterval
+        case unsupported(short: String, detail: String)
     }
 
     private static let choiceLock = NSLock()
     private static var chosenCLI: String?
 
+    static var workingCLI: String? {
+        choiceLock.lock()
+        defer { choiceLock.unlock() }
+        return chosenCLI
+    }
+
     /// A copy that treats `/usage` as a prompt answers it with a model turn, which
-    /// is the one thing this must never do from the background.
+    /// is the one thing this must never do on a schedule.
     private static let chargeLock = NSLock()
     private static var usageCharges = false
 
@@ -48,12 +45,6 @@ enum ClaudeProbe {
         chargeLock.unlock()
     }
 
-    static var workingCLI: String? {
-        choiceLock.lock()
-        defer { choiceLock.unlock() }
-        return chosenCLI
-    }
-
     /// Picks a copy of the CLI once, at launch, and stays with it. When one cannot
     /// answer at all, the next candidate is tried in the same pass.
     ///
@@ -65,8 +56,10 @@ enum ClaudeProbe {
         let candidates = CLI.candidates()
         guard !candidates.isEmpty else {
             Log.warn("probe: no Claude Code CLI on this Mac")
-            store.record(nil)
-            return .unsupported("Claude Code was not found on this Mac. Install the Claude Code CLI, then press refresh.")
+            return .unsupported(
+                short: "No Claude Code",
+                detail: "Claude Code was not found on this Mac. Install it, or open Claude once so its copy of the CLI is available."
+            )
         }
 
         for candidate in candidates {
@@ -76,11 +69,17 @@ enum ClaudeProbe {
             case .reading, .failure:
                 choose(candidate)
                 return outcome
-            case .unsupported(let reason):
-                Log.warn("probe: \(candidate) cannot answer, next CLI. \(reason)")
+            case .unsupported(let short, let detail):
+                Log.warn("probe: \(candidate) cannot answer, next CLI. \(detail)")
+                if candidates.last == candidate {
+                    return .unsupported(
+                        short: short,
+                        detail: "No copy of Claude Code on this Mac could report usage. Update Claude Code, then press refresh."
+                    )
+                }
             }
         }
-        return .unsupported("No Claude Code CLI on this Mac could report usage. Update Claude Code, then press refresh.")
+        return .unsupported(short: "No Claude Code", detail: "No copy of Claude Code on this Mac could report usage.")
     }
 
     private static func choose(_ path: String) {
@@ -90,17 +89,25 @@ enum ClaudeProbe {
         Log.info("probe: staying with \(path)")
     }
 
-    static func read(cli: String, paying: Bool = false, timeout: TimeInterval = 90) async -> Outcome {
-        if let recent = store.recent(within: 30) {
-            Log.info("probe: reusing the answer from a moment ago")
-            return .reading(recent)
-        }
+    /// Drops what the probe remembers, so turning Claude Code off does not keep a
+    /// stale picture of it around.
+    static func forget() {
+        choiceLock.lock()
+        chosenCLI = nil
+        choiceLock.unlock()
+        chargeLock.lock()
+        usageCharges = false
+        chargeLock.unlock()
+    }
 
+    static func read(cli: String, paying: Bool = false, timeout: TimeInterval = 90) async -> Outcome {
         if usageHasBeenCharged {
             guard paying else {
-                store.record(nil)
                 Log.warn("claude: not asking, this copy of Claude Code charges for /usage")
-                return .failure("This copy of Claude Code spends a message for every reading, so Meter asks only when you press refresh.")
+                return .failure(
+                    short: "Press refresh",
+                    detail: "This copy of Claude Code spends a message for every reading, so Meter asks only when you press refresh."
+                )
             }
             return await readPrintMode(cli: cli, timeout: timeout)
         }
@@ -109,19 +116,17 @@ enum ClaudeProbe {
         switch free {
         case .reading:
             return free
-        case .failure(let reason):
+        case .failure(let short, let detail):
             // The CLI answered, it just has nothing to say about limits right now.
             // A print-mode request would spend a message for the same answer.
-            store.record(nil)
-            Log.warn("probe: /usage reported no limits. \(reason)")
-            return .failure(reason)
-        case .unsupported(let reason):
+            Log.warn("probe: /usage reported no limits. \(detail)")
+            return .failure(short: short, detail: detail)
+        case .unsupported(let short, let detail):
             guard paying else {
-                store.record(nil)
-                Log.warn("probe: /usage could not report limits, not spending a message. \(reason)")
-                return .failure("Claude Code's /usage reported no plan limits. Press refresh to ask it directly.")
+                Log.warn("probe: /usage could not report limits, not spending a message. \(detail)")
+                return .failure(short: short, detail: "\(detail) Press refresh to ask Claude Code directly.")
             }
-            Log.info("probe: /usage could not report limits, asking with a print-mode request. \(reason)")
+            Log.info("probe: /usage could not report limits, asking with a print-mode request. \(detail)")
             return await readPrintMode(cli: cli, timeout: timeout)
         }
     }
@@ -132,7 +137,7 @@ enum ClaudeProbe {
     ///     Current week (all models): 48% used · resets Oct 14 at 5pm (Australia/Sydney)
     ///
     /// The envelope around it says `num_turns: 0` and `total_cost_usd: 0`, which
-    /// is what makes this free to run as often as the meter likes.
+    /// is what makes this free to run.
     private static func readUsage(cli: String, timeout: TimeInterval) async -> Outcome {
         let command = "'\(cli)' -p \"/usage\" --no-session-persistence --output-format json 2>&1"
         let started = Date()
@@ -146,16 +151,19 @@ enum ClaudeProbe {
 
         guard let result else {
             Log.error("usage: could not start \(cli)")
-            return .unsupported("could not start")
+            return .unsupported(short: "No Claude Code", detail: "Claude Code could not be started.")
         }
         Log.info("usage: exit \(result.status), \(result.data.count) bytes in \(seconds(since: started))")
 
         guard let envelope = resultEnvelope(in: result.data) else {
             if isSignedOut(result.data) {
                 Log.warn("usage: Claude Code says it is not logged in")
-                return .failure("Claude Code is not signed in. Run claude auth login.")
+                return .failure(short: "Logged out", detail: "Claude Code is not signed in. Run claude auth login.")
             }
-            return .unsupported(result.status == 0 ? "printed no result" : "exit \(result.status), \(stderrText(result.data))")
+            return .unsupported(
+                short: "Claude Code error",
+                detail: result.status == 0 ? "Claude Code printed no result." : "Claude Code exited \(result.status). \(stderrText(result.data))"
+            )
         }
 
         let text = envelope["result"] as? String ?? ""
@@ -165,22 +173,24 @@ enum ClaudeProbe {
         let local = envelope["local_command"] as? String
         Log.info("usage: \(isError ? "error" : "ok"), \(local.map { "handled as \($0)" } ?? "not a local command"), \(Int(turns)) turns, \(dollars(cost))")
         if turns > 0 {
-            Log.warn("usage: this copy sent /usage through a model, so it will not run in the background")
+            Log.warn("usage: this copy sent /usage through a model, so it will not be asked on a schedule")
             noteUsageCharge()
         }
 
         if !isError, let reading = parseUsage(text) {
-            remember(reading)
             return .reading(reading)
         }
         if isError {
             if isSignedOut(Data(text.utf8)) {
-                return .failure("Claude Code is not signed in. Run claude auth login.")
+                return .failure(short: "Logged out", detail: "Claude Code is not signed in. Run claude auth login.")
             }
-            return .failure(text.isEmpty ? "Claude Code could not report plan limits." : String(text.prefix(300)))
+            return .failure(
+                short: "Claude Code error",
+                detail: text.isEmpty ? "Claude Code could not report plan limits." : String(text.prefix(300))
+            )
         }
         Log.warn("usage: no plan limits in the output. \(String(text.prefix(200)))")
-        return .unsupported("/usage printed no plan limits on this copy")
+        return .unsupported(short: "No limits", detail: "/usage printed no plan limits on this copy.")
     }
 
     /// One small request, which counts as usage. Print mode prints the plan limits
@@ -191,29 +201,26 @@ enum ClaudeProbe {
         let result = await run(command, timeout: timeout)
 
         guard let result else {
-            store.record(nil)
             Log.error("probe: could not start \(cli)")
-            return .unsupported("could not start")
+            return .unsupported(short: "No Claude Code", detail: "Claude Code could not be started.")
         }
         Log.info("probe: exit \(result.status), \(result.data.count) bytes in \(seconds(since: started))")
 
         if let event = event(in: result.data), let reading = parseEvent(event) {
-            remember(reading)
             let summary = reading.windows.map { "\($0.short) \(Int(($0.used * 100).rounded()))%" }
             Log.info("probe: limits \(summary.joined(separator: ", "))")
             return .reading(reading)
         }
 
-        store.record(nil)
         if isSignedOut(result.data) {
             Log.warn("probe: no rate_limit_info, Claude Code says it is not logged in")
-            return .failure("Claude Code is not signed in. Run claude auth login.")
+            return .failure(short: "Logged out", detail: "Claude Code is not signed in. Run claude auth login.")
         }
         if result.status != 0 {
-            return .unsupported("exit \(result.status), \(stderrText(result.data))")
+            return .unsupported(short: "Claude Code error", detail: "Claude Code exited \(result.status). \(stderrText(result.data))")
         }
         Log.warn("probe: no rate_limit_info. \(stderrText(result.data))")
-        return .failure("Claude Code did not report plan limits.")
+        return .failure(short: "No limits", detail: "Claude Code did not report plan limits.")
     }
 
     private static func run(_ command: String, timeout: TimeInterval) async -> (data: Data, status: Int32)? {
@@ -231,35 +238,6 @@ enum ClaudeProbe {
         environment.removeValue(forKey: "CLAUDECODE")
         environment["NO_COLOR"] = "1"
         return environment
-    }
-
-    private static func remember(_ reading: ProviderReading) {
-        store.record(reading)
-        if let data = try? JSONEncoder().encode(reading) {
-            try? data.write(to: cacheFile, options: .atomic)
-        }
-    }
-
-    /// Drops everything the probe remembers, so turning Claude Code off does not
-    /// leave numbers behind to show when it comes back on.
-    static func forget() {
-        choiceLock.lock()
-        chosenCLI = nil
-        choiceLock.unlock()
-        chargeLock.lock()
-        usageCharges = false
-        chargeLock.unlock()
-        store.record(nil)
-        try? FileManager.default.removeItem(at: cacheFile)
-    }
-
-    static func lastReading() -> ProviderReading? {
-        guard let data = try? Data(contentsOf: cacheFile) else { return nil }
-        if let reading = try? JSONDecoder().decode(ProviderReading.self, from: data) {
-            return reading
-        }
-        // A file written before `/usage`: the raw `rate_limit_info` event.
-        return parseEvent(data, capturedAt: modificationDate(cacheFile))
     }
 
     // MARK: - Parsing
@@ -438,54 +416,32 @@ enum ClaudeProbe {
         String(decoding: data, as: UTF8.self).contains("Not logged in")
     }
 
-    private static func parseEvent(_ data: Data, capturedAt: Date? = nil) -> ProviderReading? {
+    private static let eventLimits: [(key: String, id: String, short: String, label: String, period: TimeInterval)] = [
+        ("five_hour", "five_hour", "5h", "Session", 5 * 3600),
+        ("seven_day", "seven_day", "wk", "Week", 7 * 86_400),
+        ("seven_day_opus", "seven_day_opus", "opus", "Week · Opus", 7 * 86_400),
+        ("seven_day_sonnet", "seven_day_sonnet", "sonnet", "Week · Sonnet", 7 * 86_400),
+    ]
+
+    private static func parseEvent(_ data: Data) -> ProviderReading? {
         guard let root = jsonObject(data),
               let info = root["rate_limit_info"] as? [String: Any],
               let windows = info["unifiedWindows"] as? [String: Any] else { return nil }
 
         var readings: [UsageWindow] = []
-        for spec in ClaudeLimits.specs {
-            guard let bucket = windows[spec.key] as? [String: Any],
+        for limit in eventLimits {
+            guard let bucket = windows[limit.key] as? [String: Any],
                   let utilization = number(bucket["utilization"]) else { continue }
             readings.append(UsageWindow(
-                id: spec.key,
-                short: spec.short,
-                label: spec.label,
+                id: limit.id,
+                short: limit.short,
+                label: limit.label,
                 used: clamp01(utilization),
                 resetsAt: timestamp(bucket["resetsAt"]),
-                period: spec.period
+                period: limit.period
             ))
         }
         guard !readings.isEmpty else { return nil }
-        return ProviderReading(windows: readings, capturedAt: capturedAt ?? Date(), source: "Claude Code")
-    }
-}
-
-/// Keeps a probe for a few seconds so opening the panel and then pressing
-/// refresh does not run a second one.
-private final class ProbeStore: @unchecked Sendable {
-    private let lock = NSLock()
-    private var lastAttempt: Date?
-    private var lastReading: ProviderReading?
-
-    func recent(within seconds: TimeInterval) -> ProviderReading? {
-        lock.lock()
-        defer { lock.unlock() }
-        guard let lastAttempt, Date().timeIntervalSince(lastAttempt) < seconds else { return nil }
-        return lastReading
-    }
-
-    func secondsSinceLastAttempt() -> TimeInterval? {
-        lock.lock()
-        defer { lock.unlock() }
-        guard let lastAttempt else { return nil }
-        return Date().timeIntervalSince(lastAttempt)
-    }
-
-    func record(_ reading: ProviderReading?) {
-        lock.lock()
-        defer { lock.unlock() }
-        lastAttempt = Date()
-        lastReading = reading
+        return ProviderReading(windows: readings, capturedAt: Date(), source: "Claude Code")
     }
 }

@@ -1,8 +1,8 @@
 import Foundation
 
 struct LoadContext: Sendable {
-    /// Whether reading this provider may spend a request. Background refreshes
-    /// leave it off so the meter does not charge the plan it measures.
+    /// Whether reading this provider may spend a message. Only the print-mode
+    /// fallback for an old Claude Code does, so a scheduled refresh leaves it off.
     var probe: Bool = false
 }
 
@@ -300,109 +300,17 @@ struct TokenProvider: UsageProvider {
 
 // MARK: - Claude
 
-enum ClaudeLimits {
-    struct Spec {
-        let key: String
-        let short: String
-        let label: String
-        let period: TimeInterval
-    }
-
-    static let specs: [Spec] = [
-        Spec(key: "five_hour", short: "5h", label: "Session", period: 5 * 3600),
-        Spec(key: "seven_day", short: "wk", label: "Week", period: 7 * 86_400),
-        Spec(key: "seven_day_opus", short: "opus", label: "Week · Opus", period: 7 * 86_400),
-        Spec(key: "seven_day_sonnet", short: "sonnet", label: "Week · Sonnet", period: 7 * 86_400),
-    ]
-}
-
 struct ClaudeProvider: UsageProvider {
     let id: String
     let name: String
 
-    private static let cacheIsFreshFor: TimeInterval = 300
-
     func load(_ context: LoadContext) async throws -> ProviderReading {
-        let statusline = try? ClaudeStatuslineProvider.read()
-        if let statusline, let captured = statusline.capturedAt,
-           Date().timeIntervalSince(captured) < Self.cacheIsFreshFor {
-            Log.info("claude: status line cache is \(ageText(captured)) old, no request")
-            return statusline
+        switch await ClaudeProbe.usingBestCLI(paying: context.probe) {
+        case .reading(let reading):
+            return reading
+        case .failure(let short, let detail), .unsupported(let short, let detail):
+            throw MeterError.offline(short: short, detail: detail)
         }
-
-        let known = [statusline, ClaudeProbe.lastReading()].compactMap { $0 }
-        let newest = known.max { ($0.capturedAt ?? .distantPast) < ($1.capturedAt ?? .distantPast) }
-
-        var failure: String?
-        if context.probe {
-            Log.info("claude: probing, status line cache \(statusline == nil ? "missing" : "stale")")
-            switch await ClaudeProbe.usingBestCLI(paying: true) {
-            case .reading(let reading): return reading
-            case .failure(let reason): failure = reason
-            case .unsupported(let reason): failure = reason
-            }
-        } else if Self.backgroundProbeDue(newest) {
-            // A meter that only moves when it is clicked cannot warn about a limit
-            // reached in another window, and `/usage` costs nothing to run.
-            Log.info("claude: probing, the newest reading is \(newest?.capturedAt.map { ageText($0) } ?? "missing")")
-            switch await ClaudeProbe.usingBestCLI(paying: false) {
-            case .reading(let reading): return reading
-            case .failure(let reason): failure = reason
-            case .unsupported(let reason): failure = reason
-            }
-        } else {
-            Log.info("claude: background refresh, reading what is already known")
-        }
-
-        if let newest {
-            Log.warn("claude: showing the reading from \(newest.capturedAt.map { ageText($0) } ?? "an unknown time")")
-            return newest
-        }
-        throw MeterError.noData(failure ?? "No message from Claude Code yet.")
-    }
-
-    /// Asks from the background only when what is known has gone stale, and only
-    /// as often as the probe itself allows, so a failing probe is not retried on
-    /// every tick.
-    private static func backgroundProbeDue(_ newest: ProviderReading?) -> Bool {
-        guard ClaudeProbe.backgroundProbeDue() else { return false }
-        guard let captured = newest?.capturedAt else { return true }
-        return Date().timeIntervalSince(captured) >= ClaudeProbe.backgroundInterval
-    }
-}
-
-/// Claude Code hands usage to its status line whenever an interactive session runs.
-struct ClaudeStatuslineProvider: UsageProvider {
-    let id: String
-    let name: String
-
-    func load(_ context: LoadContext) async throws -> ProviderReading { try Self.read() }
-
-    static func read() throws -> ProviderReading {
-        let url = Paths.statuslineCache
-        guard let data = try? Data(contentsOf: url), let root = jsonObject(data) else {
-            throw MeterError.noData("No message from Claude Code yet.")
-        }
-        let limits = root["rate_limits"] as? [String: Any] ?? [:]
-
-        var windows: [UsageWindow] = []
-        for spec in ClaudeLimits.specs {
-            guard let bucket = limits[spec.key] as? [String: Any],
-                  let used = number(bucket["used_percentage"]) else { continue }
-            windows.append(UsageWindow(
-                id: spec.key,
-                short: spec.short,
-                label: spec.label,
-                used: used / 100,
-                resetsAt: timestamp(bucket["resets_at"]),
-                period: spec.period
-            ))
-        }
-        guard !windows.isEmpty else {
-            throw MeterError.noData("Claude Code reported no plan limits. They show on Pro, Max and Ultra.")
-        }
-
-        return ProviderReading(windows: windows, capturedAt: modificationDate(url), source: "Claude Code")
     }
 }
 

@@ -8,7 +8,7 @@ Built for macOS 14 and later. Single Swift target, no dependencies.
 
 | Provider | Source | Needs |
 | --- | --- | --- |
-| Claude | Claude Code's own `/usage`, or its status line | Claude Code signed in |
+| Claude | Claude Code's own `/usage` | Claude Code signed in |
 | Synthetic | `GET https://api.synthetic.new/v2/quotas` | API key |
 | OpenCode Go | `GET https://opencode.ai/inference/go/v1/usage` (falls back to `/zen/go/v1/usage`) | API key |
 | OpenRouter | `GET https://openrouter.ai/api/v1/key`, then `/api/v1/credits` when the key has no limit | API key |
@@ -27,7 +27,9 @@ claude -p "/usage" --no-session-persistence --output-format json
 
 That command never reaches a model. The envelope it prints says `num_turns: 0` and `total_cost_usd: 0`, and its `result` text is the same lines the `/usage` panel shows: the session, the week, and any per-model week. Meter reads only that text. It does not touch `~/.claude`, does not write a settings file of yours, and never reads a credential: Claude Code does its own request and reports what the response said.
 
-Because a reading costs nothing, Meter runs it at launch, when you open the panel, when you press refresh, and in the background every five minutes. A status line that is running keeps the reading current in between.
+Because a reading costs nothing, Meter runs it at launch, when you open the panel, when you press refresh, and on a timer. See [When it reads](#when-it-reads) for how often.
+
+There is no cache. Every number in the menu bar and the panel came from a reading taken in the last few minutes, and when a reading cannot be taken the menu bar says why: `Logged out`, `No Claude Code`, `No limits`, `Press refresh`.
 
 A copy of Claude Code too old to print plan limits from `/usage` falls back to a print-mode request:
 
@@ -35,9 +37,9 @@ A copy of Claude Code too old to print plan limits from `/usage` falls back to a
 claude -p ok --output-format stream-json --verbose --no-session-persistence
 ```
 
-That one counts as usage: its stream carries a `rate_limit_info` event with `unifiedWindows.five_hour` and `unifiedWindows.seven_day`. Meter spends it only when you ask, at launch, on opening the panel or on refresh, and never in the background. Clicks within 30 seconds of a reading reuse it.
+That one counts as usage: its stream carries a `rate_limit_info` event with `unifiedWindows.five_hour` and `unifiedWindows.seven_day`. Meter spends it only when you ask, at launch, when you open the panel or when you press refresh, never on the timer.
 
-During an interactive Claude Code session Meter also reads the free status line, which refreshes every 60 seconds and wins over a stale probe answer. Meter writes a settings file of its own at `~/Library/Application Support/Mersu Meter/claude-statusline.json`; starting a session with `claude --settings "$HOME/Library/Application Support/Mersu Meter/claude-statusline.json"` keeps the menu bar current for no tokens at all.
+Meter also writes a settings file of its own at `~/Library/Application Support/Mersu Meter/claude-statusline.json`. Starting a session with `claude --settings "$HOME/Library/Application Support/Mersu Meter/claude-statusline.json"` puts the session and week limits, and whatever status line you had before, in the footer of Claude Code's own window. The menu bar does not depend on it.
 
 The Claude Code CLI has to be signed in (`claude auth login`), which is separate from signing in to Claude.app.
 
@@ -64,9 +66,13 @@ open "build/Mersu Meter.app"
 
 The bundle is ad-hoc signed, which is enough for login items and Keychain items on this machine.
 
-## Power
+## When it reads
 
-On battery the app refreshes at most once every ten minutes, whatever `refreshSeconds` says. Opening the panel or pressing refresh still reads straight away, and plugging in or unplugging switches the interval without a relaunch.
+The meter reads on a timer that follows how much the numbers are moving. A window whose `used` changed in the last half hour means someone is working, so it reads every minute; otherwise every five. On battery both are stretched: every five minutes while the numbers move, every ten when they do not.
+
+`refreshSeconds` in `providers.json` is a floor on all of them, so a bigger number makes every case slower. Opening the panel or pressing refresh reads straight away whatever the timer says, and plugging in or unplugging changes the intervals without a relaunch.
+
+A quiet meter therefore runs nothing between readings, and a meter in use is never more than a minute behind.
 
 ## Logs
 

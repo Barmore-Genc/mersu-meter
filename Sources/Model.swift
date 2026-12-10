@@ -63,6 +63,8 @@ struct ProviderState: Identifiable, Sendable {
     var capturedAt: Date?
     var source: String?
     var error: String?
+    /// What the menu bar has room for when there are no numbers to show.
+    var shortError: String?
 
     static func load(_ provider: UsageProvider, context: LoadContext) async -> ProviderState {
         let started = Date()
@@ -81,17 +83,32 @@ struct ProviderState: Identifiable, Sendable {
             )
         } catch {
             Log.error("\(provider.id): \(error.localizedDescription)")
-            return ProviderState(id: provider.id, name: provider.name, error: error.localizedDescription)
+            return ProviderState(
+                id: provider.id,
+                name: provider.name,
+                error: error.localizedDescription,
+                shortError: (error as? MeterError)?.shortMessage
+            )
         }
     }
 }
 
 enum MeterError: LocalizedError {
     case noData(String)
+    /// `short` is what the menu bar has room for, `detail` is what the panel says.
+    case offline(short: String, detail: String)
 
     var errorDescription: String? {
         switch self {
         case .noData(let reason): return reason
+        case .offline(_, let detail): return detail
+        }
+    }
+
+    var shortMessage: String? {
+        switch self {
+        case .noData: return nil
+        case .offline(let short, _): return short
         }
     }
 }

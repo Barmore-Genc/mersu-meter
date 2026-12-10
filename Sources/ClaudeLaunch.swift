@@ -4,8 +4,6 @@ import Foundation
 enum ClaudeLaunch {
     static var settingsFile: URL { Paths.support.appendingPathComponent("claude-statusline.json") }
 
-    static var isActive: Bool { FileManager.default.fileExists(atPath: Paths.statuslineCache.path) }
-
     /// A settings file of Meter's own, so Claude Code picks the status line up only
     /// for the sessions that are launched with it. Nothing under ~/.claude changes.
     @discardableResult

@@ -24,7 +24,6 @@ final class Store: ObservableObject {
     @Published private(set) var banner: String?
     @Published private(set) var cliPath: String?
     @Published private(set) var signedIn: Bool?
-    @Published private(set) var configuredKinds: Set<String> = []
     @Published private(set) var claudeEnabled = Prefs.claudeEnabled
     @Published private(set) var launchAtLoginEnabled = LaunchAtLogin.isEnabled
 
@@ -48,23 +47,28 @@ final class Store: ObservableObject {
     private var providers: [UsageProvider] = []
     private var config = defaultConfig
     private var timer: Timer?
+    /// When a window's used share last moved, which is how the meter knows someone
+    /// is working and worth watching closely.
+    private var lastChange: Date?
 
     var menuBarProvider: ProviderState? {
         if let menuBarProviderID, let match = states.first(where: { $0.id == menuBarProviderID }) {
             return match
         }
-        return states.first { !$0.windows.isEmpty }
+        return states.first { !$0.windows.isEmpty } ?? states.first
     }
 
     var statusTitle: String {
-        guard let provider = menuBarProvider, !provider.windows.isEmpty else { return "–" }
+        guard let provider = menuBarProvider else { return "–" }
+        guard !provider.windows.isEmpty else { return provider.shortError ?? "–" }
         let parts = provider.windows.prefix(2).map { percentText($0.used) }
         return parts.isEmpty ? "–" : parts.joined(separator: " / ")
     }
 
     func statusAttributedTitle(font: NSFont) -> NSAttributedString {
-        guard let provider = menuBarProvider, !provider.windows.isEmpty else {
-            return NSAttributedString(string: "–", attributes: [
+        guard let provider = menuBarProvider else { return placeholder(font) }
+        guard !provider.windows.isEmpty else {
+            return NSAttributedString(string: provider.shortError ?? "–", attributes: [
                 .font: font,
                 .foregroundColor: NSColor.secondaryLabelColor,
             ])
@@ -86,6 +90,13 @@ final class Store: ObservableObject {
         return title
     }
 
+    private func placeholder(_ font: NSFont) -> NSAttributedString {
+        NSAttributedString(string: "–", attributes: [
+            .font: font,
+            .foregroundColor: NSColor.secondaryLabelColor,
+        ])
+    }
+
     func start() {
         if claudeEnabled {
             do {
@@ -104,19 +115,17 @@ final class Store: ObservableObject {
         }
         Log.info("power: \(Power.onBattery ? "battery" : "adapter")")
         reloadConfig()
-        refreshAuth()
     }
 
     func reloadConfig() {
         config = loadConfig()
         let entries = config.providers.filter { claudeEnabled || $0.kind != "claude" }
         providers = makeProviders(MeterConfig(refreshSeconds: config.refreshSeconds, providers: entries))
-        configuredKinds = Set(entries.map(\.kind))
         let known = Set(providers.map(\.id))
         states.removeAll { !known.contains($0.id) }
         onStatesChange?()
         let kinds = entries.map(\.kind).joined(separator: ", ")
-        Log.info("config: \(kinds.isEmpty ? "nothing to watch" : kinds) every \(Int(config.refreshSeconds ?? 60))s")
+        Log.info("config: \(kinds.isEmpty ? "nothing to watch" : kinds)")
 
         timer?.invalidate()
         schedule()
@@ -152,16 +161,35 @@ final class Store: ObservableObject {
         reloadConfig()
     }
 
-    /// On battery the timer waits at least ten minutes, and an explicit refresh
-    /// still asks right away.
+    /// A number that moved in the last half hour means someone is working now, so
+    /// the meter reads every minute; otherwise every five, and half as often again
+    /// on battery. `refreshSeconds` in the config is a floor on both.
+    private func interval() -> TimeInterval {
+        let fast: TimeInterval = Power.onBattery ? 300 : 60
+        let slow: TimeInterval = Power.onBattery ? 600 : 300
+        return max(active ? fast : slow, max(15, config.refreshSeconds ?? 60))
+    }
+
+    private var active: Bool {
+        guard let lastChange else { return false }
+        return Date().timeIntervalSince(lastChange) < 30 * 60
+    }
+
+    /// The timer wakes as often as the fast interval and reads only when the
+    /// slower one is due, so a quiet meter runs nothing between readings.
     private func schedule() {
         timer?.invalidate()
-        let configured = max(15, config.refreshSeconds ?? 60)
-        let interval = Power.onBattery ? max(configured, 600) : configured
-        Log.info("timer: every \(Int(interval))s\(Power.onBattery ? " on battery" : "")")
-        timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.refresh() }
+        let tick: TimeInterval = Power.onBattery ? 300 : 60
+        Log.info("timer: waking every \(Int(tick))s\(Power.onBattery ? " on battery" : ""), reading every \(Int(interval()))s")
+        timer = Timer.scheduledTimer(withTimeInterval: tick, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.tick() }
         }
+    }
+
+    private func tick() {
+        guard !refreshing else { return }
+        guard let lastRefresh, Date().timeIntervalSince(lastRefresh) >= interval() - 1 else { return }
+        refresh()
     }
 
     private func powerChanged() {
@@ -181,8 +209,7 @@ final class Store: ObservableObject {
         let providers = self.providers
         let context = LoadContext(probe: probe)
         let started = Date()
-        let asksClaude = configuredKinds.contains("claude") && (probe || ClaudeProbe.backgroundProbeDue())
-        Log.info("refresh: \(providers.count) providers, \(asksClaude ? "may ask Claude Code" : "local only")")
+        Log.info("refresh: \(providers.count) providers, \(probe ? "may spend a message on an old Claude Code" : "never spends")")
 
         Task {
             var loaded: [String: ProviderState] = [:]
@@ -194,6 +221,7 @@ final class Store: ObservableObject {
                     loaded[state.id] = state
                 }
             }
+            self.noteChange(loaded)
             self.states = providers.map { loaded[$0.id] ?? ProviderState(id: $0.id, name: $0.name) }
             self.lastRefresh = Date()
             Log.info("refresh: done in \(seconds(since: started)), menu bar \(self.statusTitle)")
@@ -204,13 +232,31 @@ final class Store: ObservableObject {
                 try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
             }
             self.refreshing = false
-            if self.signedIn != true { self.refreshAuth() }
+            // `claude auth status` is local and free, so a read you asked for is
+            // also the moment to check that the CLI still is signed in.
+            if probe { self.refreshAuth() }
             self.onStatesChange?()
         }
     }
 
+    private func noteChange(_ loaded: [String: ProviderState]) {
+        for (id, state) in loaded {
+            guard let previous = states.first(where: { $0.id == id }) else { continue }
+            let before = previous.windows.map { "\($0.id)=\($0.used)" }
+            let after = state.windows.map { "\($0.id)=\($0.used)" }
+            if before != after {
+                let wasActive = active
+                lastChange = Date()
+                if !wasActive {
+                    Log.info("timer: numbers moved, reading every \(Int(interval()))s")
+                }
+                return
+            }
+        }
+    }
+
     func refreshAuth() {
-        guard claudeEnabled, signedIn != true, let cli = ClaudeProbe.workingCLI ?? cliPath else { return }
+        guard claudeEnabled, let cli = ClaudeProbe.workingCLI ?? cliPath else { return }
         Task {
             let signedIn = await Task.detached(priority: .utility) {
                 ClaudeAuth.isSignedIn(cli: cli)
