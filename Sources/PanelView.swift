@@ -35,7 +35,7 @@ struct PanelView: View {
                 Spacer()
 
                 Button {
-                    store.refresh(probe: true)
+                    store.refresh(.refreshButton)
                 } label: {
                     RefreshGlyph(spinning: store.refreshing)
                 }

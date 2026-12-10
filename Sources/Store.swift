@@ -16,6 +16,39 @@ enum LaunchAtLogin {
     }
 }
 
+/// Why a read happened. It decides the log line, and whether the fallback that
+/// may spend a message is allowed at all.
+enum RefreshTrigger: Equatable {
+    case startup
+    case config
+    case panelOpen
+    case refreshButton
+    case signedIn
+    case woke
+    case scheduled(battery: Bool, active: Bool)
+
+    var isAsked: Bool {
+        switch self {
+        case .scheduled: return false
+        default: return true
+        }
+    }
+
+    var logText: String {
+        switch self {
+        case .startup: return "app start"
+        case .config: return "settings changed"
+        case .panelOpen: return "panel open"
+        case .refreshButton: return "refresh button"
+        case .signedIn: return "after sign in"
+        case .woke: return "back at the Mac"
+        case let .scheduled(battery, active):
+            let charge = battery ? "battery, " : ""
+            return "scheduled (\(charge)\(active ? "active" : "idle"))"
+        }
+    }
+}
+
 @MainActor
 final class Store: ObservableObject {
     @Published private(set) var states: [ProviderState] = []
@@ -50,6 +83,8 @@ final class Store: ObservableObject {
     /// When a window's used share last moved, which is how the meter knows someone
     /// is working and worth watching closely.
     private var lastChange: Date?
+    private var wasAway = false
+    private var displayOff = false
 
     var menuBarProvider: ProviderState? {
         if let menuBarProviderID, let match = states.first(where: { $0.id == menuBarProviderID }) {
@@ -114,10 +149,15 @@ final class Store: ObservableObject {
             Task { @MainActor in self?.powerChanged() }
         }
         Log.info("power: \(Power.onBattery ? "battery" : "adapter")")
-        reloadConfig()
+        wasAway = Idle.noOneThere
+        displayOff = Display.isOff
+        Display.observe { [weak self] in
+            Task { @MainActor in self?.displayChanged() }
+        }
+        reloadConfig(trigger: .startup)
     }
 
-    func reloadConfig() {
+    func reloadConfig(trigger: RefreshTrigger = .config) {
         config = loadConfig()
         let entries = config.providers.filter { claudeEnabled || $0.kind != "claude" }
         providers = makeProviders(MeterConfig(refreshSeconds: config.refreshSeconds, providers: entries))
@@ -129,7 +169,7 @@ final class Store: ObservableObject {
 
         timer?.invalidate()
         schedule()
-        refresh(probe: true)
+        refresh(trigger)
     }
 
     func setClaudeEnabled(_ enabled: Bool) {
@@ -162,12 +202,17 @@ final class Store: ObservableObject {
     }
 
     /// A number that moved in the last half hour means someone is working now, so
-    /// the meter reads every minute; otherwise every five, and half as often again
-    /// on battery. `refreshSeconds` in the config is a floor on both.
+    /// the meter reads every minute; otherwise every five. A Mac nobody has
+    /// touched for ten minutes is read every quarter hour, half as often again on
+    /// battery, and not at all while the screen is dark. `refreshSeconds` in the
+    /// config is a floor on every interval but the dark screen.
     private func interval() -> TimeInterval {
+        if Display.isOff { return .infinity }
         let fast: TimeInterval = Power.onBattery ? 300 : 60
         let slow: TimeInterval = Power.onBattery ? 600 : 300
-        return max(active ? fast : slow, max(15, config.refreshSeconds ?? 60))
+        let away: TimeInterval = Power.onBattery ? 1800 : 900
+        let base = Idle.noOneThere ? away : (active ? fast : slow)
+        return max(base, max(15, config.refreshSeconds ?? 60))
     }
 
     private var active: Bool {
@@ -188,8 +233,36 @@ final class Store: ObservableObject {
 
     private func tick() {
         guard !refreshing else { return }
+        guard !idleChanged() else { return }
         guard let lastRefresh, Date().timeIntervalSince(lastRefresh) >= interval() - 1 else { return }
-        refresh()
+        refresh(.scheduled(battery: Power.onBattery, active: active))
+    }
+
+    /// Logs the meter going quiet and coming back, so a gap in the log has a
+    /// reason, and reads again the moment someone is back at the Mac.
+    private func idleChanged() -> Bool {
+        let away = Idle.noOneThere
+        guard away != wasAway else { return false }
+        wasAway = away
+        if away {
+            Log.info("idle: no input for \(Int(Idle.threshold / 60)) min, reading every \(Int(interval()))s")
+            return false
+        }
+        Log.info("idle: back")
+        refresh(.woke)
+        return true
+    }
+
+    private func displayChanged() {
+        let off = Display.isOff
+        guard off != displayOff else { return }
+        displayOff = off
+        if off {
+            Log.info("screen: \(Display.reason), not reading until it is back")
+            return
+        }
+        Log.info("screen: back")
+        refresh(.woke)
     }
 
     private func powerChanged() {
@@ -197,7 +270,7 @@ final class Store: ObservableObject {
         schedule()
     }
 
-    func refresh(probe: Bool = false) {
+    func refresh(_ trigger: RefreshTrigger) {
         guard !refreshing else { return }
         guard !providers.isEmpty else {
             states = []
@@ -207,9 +280,9 @@ final class Store: ObservableObject {
         }
         refreshing = true
         let providers = self.providers
-        let context = LoadContext(probe: probe)
+        let context = LoadContext(probe: trigger.isAsked)
         let started = Date()
-        Log.info("refresh: \(providers.count) providers, \(probe ? "may spend a message on an old Claude Code" : "never spends")")
+        Log.info("refresh: \(providers.count) providers, \(trigger.logText)")
 
         Task {
             var loaded: [String: ProviderState] = [:]
@@ -234,7 +307,7 @@ final class Store: ObservableObject {
             self.refreshing = false
             // `claude auth status` is local and free, so a read you asked for is
             // also the moment to check that the CLI still is signed in.
-            if probe { self.refreshAuth() }
+            if trigger.isAsked { self.refreshAuth() }
             self.onStatesChange?()
         }
     }
@@ -276,7 +349,7 @@ final class Store: ObservableObject {
             self?.signedIn = success ? true : self?.signedIn
             if success {
                 self?.banner = "Signed in."
-                self?.refresh(probe: true)
+                self?.refresh(.signedIn)
             }
         }
     }

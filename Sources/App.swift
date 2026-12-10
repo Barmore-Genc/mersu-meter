@@ -97,7 +97,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if panel.isVisible {
             panel.close()
         } else {
-            store.refresh(probe: true)
+            store.refresh(.panelOpen)
             panel.show(under: button, content: panelContent())
         }
     }
@@ -117,7 +117,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func settingsFromMenu() { openSettings() }
     @objc private func logsFromMenu() { openLogs() }
-    @objc private func refreshFromMenu() { store.refresh(probe: true) }
+    @objc private func refreshFromMenu() { store.refresh(.refreshButton) }
     @objc private func quit() { NSApp.terminate(nil) }
 }
 

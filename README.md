@@ -37,7 +37,7 @@ A copy of Claude Code too old to print plan limits from `/usage` falls back to a
 claude -p ok --output-format stream-json --verbose --no-session-persistence
 ```
 
-That one counts as usage: its stream carries a `rate_limit_info` event with `unifiedWindows.five_hour` and `unifiedWindows.seven_day`. Meter spends it only when you ask, at launch, when you open the panel or when you press refresh, never on the timer.
+That one counts as usage: its stream carries a `rate_limit_info` event with `unifiedWindows.five_hour` and `unifiedWindows.seven_day`. Meter spends it only when you ask, at launch, when you open the panel, when you press refresh or when the screen comes back, never on the timer.
 
 Meter also writes a settings file of its own at `~/Library/Application Support/Mersu Meter/claude-statusline.json`. Starting a session with `claude --settings "$HOME/Library/Application Support/Mersu Meter/claude-statusline.json"` puts the session and week limits, and whatever status line you had before, in the footer of Claude Code's own window. The menu bar does not depend on it.
 
@@ -70,9 +70,13 @@ The bundle is ad-hoc signed, which is enough for login items and Keychain items 
 
 The meter reads on a timer that follows how much the numbers are moving. A window whose `used` changed in the last half hour means someone is working, so it reads every minute; otherwise every five. On battery both are stretched: every five minutes while the numbers move, every ten when they do not.
 
+A Mac nobody has touched for ten minutes is read every quarter hour, and every half hour on battery. A locked or sleeping screen gets no reads at all, and the meter reads once when the screen comes back, since that is when the numbers have moved and can be seen.
+
 `refreshSeconds` in `providers.json` is a floor on all of them, so a bigger number makes every case slower. Opening the panel or pressing refresh reads straight away whatever the timer says, and plugging in or unplugging changes the intervals without a relaunch.
 
 A quiet meter therefore runs nothing between readings, and a meter in use is never more than a minute behind.
+
+Every read in the log says which of these asked for it: `app start`, `settings changed`, `panel open`, `refresh button`, `after sign in`, `back at the Mac`, or `scheduled (active)`, `scheduled (idle)`, `scheduled (battery, active)`, `scheduled (battery, idle)`.
 
 ## Logs
 
