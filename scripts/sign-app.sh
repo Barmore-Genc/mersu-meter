@@ -8,9 +8,14 @@ set -euo pipefail
 APP="$1"
 IDENTITY="$2"
 shift 2
+OPTIONS=("$@")
 
 sign() {
-    codesign --force --sign "$IDENTITY" "$@" "$1" 2>/dev/null
+    if [ ${#OPTIONS[@]} -gt 0 ]; then
+        codesign --force --sign "$IDENTITY" "${OPTIONS[@]}" "$1" 2>/dev/null
+    else
+        codesign --force --sign "$IDENTITY" "$1" 2>/dev/null
+    fi
 }
 
 FRAMEWORK="$APP/Contents/Frameworks/Sparkle.framework"
