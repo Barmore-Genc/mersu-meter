@@ -66,6 +66,25 @@ open "build/Mersu Meter.app"
 
 The bundle is ad-hoc signed, which is enough for login items and Keychain items on this machine.
 
+The build embeds [Sparkle](https://sparkle-project.org) 2.10.1 for updates. It is not committed: `scripts/fetch-sparkle.sh` downloads the pinned release into `Vendor/`, checks its SHA-256 first, and `build.sh` calls it when `Vendor/` is empty. That first build needs the network; after it, builds are offline.
+
+## Updates
+
+`Info.plist` names the feed, `https://github.com/Barmore-Genc/mersu-meter/releases/latest/download/appcast.xml`, and the public half of an EdDSA key. Sparkle checks the feed once a day, and Settings has a **Check for Updates** button at the bottom for a check you asked for. Either way the app offers the update in a dialog and waits: nothing installs on its own.
+
+`scripts/release.sh` signs the app and everything Sparkle nests inside it, notarizes, builds the DMG, staples it, and then writes `dist/appcast.xml` from that DMG, signed with the private key. The appcast is an asset of the release alongside the DMG, which is what makes `releases/latest/download/appcast.xml` point at the newest one. The last line of the script prints the `gh release create` command that publishes both.
+
+The private key lives in your login Keychain under the account `dev.bgenc.mersu.meter`, and every tool call names it. Back it up with
+
+```bash
+./Vendor/bin/generate_keys --account dev.bgenc.mersu.meter -x /tmp/key.txt
+cat /tmp/key.txt | pbcopy && rm /tmp/key.txt
+```
+
+and restore it on another Mac with `-f`. A lost key means installed copies reject anything signed with a new one, and the only fix is a release with a rotated `SUPublicEDKey` that everyone installs by hand.
+
+Copies without Sparkle, which is every release before 1.0.6, only find updates by installing once from the DMG. Sparkle takes over from there.
+
 ## When it reads
 
 The meter reads on a timer that follows how much the numbers are moving. A window whose `used` changed in the last half hour means someone is working, so it reads every minute; otherwise every five. On battery both are stretched: every five minutes while the numbers move, every ten when they do not.

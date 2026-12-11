@@ -6,63 +6,84 @@ struct SettingsView: View {
     @State private var drafts: [String: String] = [:]
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                block("Claude Code") {
-                    ClaudeSection(store: store)
-                }
-
-                ForEach(APICatalog.all) { spec in
-                    block(spec.name) {
-                        KeyRow(spec: spec, store: store, draft: binding(for: spec.kind))
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    block("Claude Code") {
+                        ClaudeSection(store: store)
                     }
-                }
 
-                if store.states.count > 1 {
-                    block("Menu bar") {
-                        HStack {
-                            Text("Shows")
-                            Spacer()
-                            Picker("", selection: Binding(
-                                get: { store.menuBarProviderID ?? store.states.first?.id ?? "" },
-                                set: { store.menuBarProviderID = $0 }
-                            )) {
-                                ForEach(store.states) { state in
-                                    Text(state.name).tag(state.id)
-                                }
-                            }
-                            .labelsHidden()
-                            .pickerStyle(.menu)
-                            .fixedSize()
+                    ForEach(APICatalog.all) { spec in
+                        block(spec.name) {
+                            KeyRow(spec: spec, store: store, draft: binding(for: spec.kind))
                         }
                     }
-                }
 
-                block("Appearance") {
-                    ColorPicker("Warning color", selection: Binding(
-                        get: { Color(nsColor: store.warningColor) },
-                        set: { store.warningColor = NSColor($0) }
-                    ))
-                }
+                    if store.states.count > 1 {
+                        block("Menu bar") {
+                            HStack {
+                                Text("Shows")
+                                Spacer()
+                                Picker("", selection: Binding(
+                                    get: { store.menuBarProviderID ?? store.states.first?.id ?? "" },
+                                    set: { store.menuBarProviderID = $0 }
+                                )) {
+                                    ForEach(store.states) { state in
+                                        Text(state.name).tag(state.id)
+                                    }
+                                }
+                                .labelsHidden()
+                                .pickerStyle(.menu)
+                                .fixedSize()
+                            }
+                        }
+                    }
 
-                block("General") {
-                    Toggle("Launch at login", isOn: Binding(
-                        get: { store.launchAtLoginEnabled },
-                        set: { _ in store.toggleLaunchAtLogin() }
-                    ))
-                    .onAppear { store.refreshLaunchAtLogin() }
-                }
+                    block("Appearance") {
+                        ColorPicker("Warning color", selection: Binding(
+                            get: { Color(nsColor: store.warningColor) },
+                            set: { store.warningColor = NSColor($0) }
+                        ))
+                    }
 
-                if let banner = store.banner {
-                    Text(banner)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    block("General") {
+                        Toggle("Launch at login", isOn: Binding(
+                            get: { store.launchAtLoginEnabled },
+                            set: { _ in store.toggleLaunchAtLogin() }
+                        ))
+                        .onAppear { store.refreshLaunchAtLogin() }
+                    }
+
+                    if let banner = store.banner {
+                        Text(banner)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
+                .padding(18)
             }
-            .padding(18)
+
+            Divider()
+
+            HStack(spacing: 12) {
+                Text("Meter \(version)")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Check for Updates") {
+                    Updater.shared.checkForUpdates()
+                }
+                .font(.system(size: 11))
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 10)
         }
         .frame(width: 460, height: 520)
+    }
+
+    private var version: String {
+        (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "?"
     }
 
     private func block<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {

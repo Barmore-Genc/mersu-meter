@@ -8,11 +8,12 @@ APP="build/Mersu Meter.app"
 # one valid to 2031.
 IDENTITY="${METER_SIGN_IDENTITY:-403C02F25886401EA3A10D6B08034E2592D4599F}"
 NOTARY_PROFILE="${NOTARY_PROFILE:-mersu-notary}"
+SPARKLE_ACCOUNT="dev.bgenc.mersu.meter"
 DMG="dist/Mersu-Meter-$VERSION.dmg"
 
 ./scripts/build.sh
 
-codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP"
+./scripts/sign-app.sh "$APP" "$IDENTITY" --options runtime --timestamp
 codesign --verify --deep --strict --verbose=2 "$APP"
 
 rm -rf dist
@@ -35,5 +36,21 @@ xcrun notarytool submit "$DMG" --keychain-profile "$NOTARY_PROFILE" --wait
 xcrun stapler staple "$DMG"
 spctl -a -t open --context context:primary-signature -vv "$DMG"
 
+# The appcast is what Sparkle reads at the feed URL in Info.plist, and it is an
+# asset of this release, so `releases/latest/download/appcast.xml` always points
+# at the newest one. It carries the archive's EdDSA signature, which is why the
+# key in the Keychain must be the one its SUPublicEDKey names.
+./Vendor/bin/generate_appcast dist \
+    --account "$SPARKLE_ACCOUNT" \
+    --download-url-prefix "https://github.com/Barmore-Genc/mersu-meter/releases/download/v$VERSION/"
+
 echo "packaged $DMG"
 shasum -a 256 "$DMG"
+
+cat <<EOF
+
+Publish both files, or the appcast never reaches the app:
+
+  gh release create v$VERSION --title "Meter $VERSION" --notes-file notes.md \
+      "$DMG" dist/appcast.xml
+EOF

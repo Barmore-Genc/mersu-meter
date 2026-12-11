@@ -62,6 +62,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         store.onStatesChange = { [weak self] in self?.updateTitle() }
         store.start()
+        Updater.shared.start()
         updateTitle()
 
         if CommandLine.arguments.contains("--settings") {

@@ -3,8 +3,11 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 APP="build/Mersu Meter.app"
+
+./scripts/fetch-sparkle.sh
+
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Frameworks"
 
 swiftc \
   -O \
@@ -12,10 +15,15 @@ swiftc \
   -target "$(uname -m)-apple-macos14.0" \
   -framework AppKit \
   -framework SwiftUI \
+  -F Vendor \
+  -framework Sparkle \
+  -Xlinker -rpath \
+  -Xlinker @executable_path/../Frameworks \
   Sources/*.swift \
   -o "$APP/Contents/MacOS/Mersu Meter"
 
 cp Resources/Info.plist "$APP/Contents/Info.plist"
-codesign --force --sign - "$APP" >/dev/null 2>&1
+ditto Vendor/Sparkle.framework "$APP/Contents/Frameworks/Sparkle.framework"
+./scripts/sign-app.sh "$APP" -
 
 echo "built $APP"
