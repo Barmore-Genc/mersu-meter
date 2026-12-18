@@ -9,6 +9,7 @@ struct LoadContext: Sendable {
 protocol UsageProvider: Sendable {
     var id: String { get }
     var name: String { get }
+    var kind: String { get }
     func load(_ context: LoadContext) async throws -> ProviderReading
 }
 
@@ -303,6 +304,7 @@ struct TokenProvider: UsageProvider {
 struct ClaudeProvider: UsageProvider {
     let id: String
     let name: String
+    let kind = "claude"
 
     func load(_ context: LoadContext) async throws -> ProviderReading {
         switch await ClaudeProbe.usingBestCLI(paying: context.probe) {
@@ -319,6 +321,7 @@ struct ClaudeProvider: UsageProvider {
 struct CommandProvider: UsageProvider {
     let id: String
     let name: String
+    let kind = "command"
     let command: String
     let capturedAtPath: String?
     let windows: [WindowSpec]

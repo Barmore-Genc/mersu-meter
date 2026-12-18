@@ -118,9 +118,12 @@ final class Store: ObservableObject {
     /// is working and worth watching closely.
     private var lastChange: Date?
 
-    var iconName: String {
+    /// The symbol drawn before the title. Nil while the title carries a
+    /// provider mark itself, since that is where the service icon belongs.
+    var iconName: String? {
         if displayOff { return "lock.fill" }
         if away { return "zzz" }
+        guard !menuBarProviders.contains(where: { ProviderIcons.hasIcon(for: $0.kind) }) else { return nil }
         return "gauge.with.dots.needle.67percent"
     }
 
@@ -209,7 +212,10 @@ final class Store: ObservableObject {
             if index > 0 {
                 title.append(NSAttributedString(string: " · ", attributes: [.font: font, .foregroundColor: muted]))
             }
-            if labelled {
+            if let icon = ProviderIcons.attachment(for: provider.kind) {
+                title.append(icon)
+                title.append(NSAttributedString(string: " ", attributes: [.font: font]))
+            } else if labelled {
                 title.append(NSAttributedString(string: "\(provider.name) ", attributes: [
                     .font: font,
                     .foregroundColor: NSColor.secondaryLabelColor,
@@ -423,7 +429,7 @@ final class Store: ObservableObject {
                 }
             }
             self.noteChange(loaded)
-            self.states = providers.map { loaded[$0.id] ?? ProviderState(id: $0.id, name: $0.name) }
+            self.states = providers.map { ProviderState(id: $0.id, name: $0.name, kind: $0.kind) }
             self.lastRefresh = Date()
             Log.info("refresh: done in \(seconds(since: started)), menu bar \(self.statusTitle)")
             // A refresh that finishes at once would end the arrow's turn before

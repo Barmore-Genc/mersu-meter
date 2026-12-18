@@ -125,7 +125,7 @@ Kinds: `claude`, `synthetic`, `opencode`, `openrouter`, `command`.
 
 ### Menu bar
 
-Settings → Menu bar lists every provider. The ones above the line show in the menu bar in that order; drag one below the line to leave it out, and drag it back up to show it again. With one provider the menu bar shows its first two windows, like `45% / 12%`. With more than one, each reading carries its provider's name, like `Claude 45% / 12% · OpenRouter 30%`. One provider always stays above the line.
+Settings → Menu bar lists every provider. The ones above the line show in the menu bar in that order; drag one below the line to leave it out, and drag it back up to show it again. Each reading starts with its provider's mark, like `[Claude] 45% / 12% · [OpenRouter] 30%`. A command provider has no mark of its own, so it falls back to its name. One provider always stays above the line.
 
 ### Custom providers
 

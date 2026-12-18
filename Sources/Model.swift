@@ -59,6 +59,8 @@ struct ProviderReading: Sendable, Codable {
 struct ProviderState: Identifiable, Sendable {
     let id: String
     let name: String
+    /// Which built-in provider this is, for picking its menu bar mark.
+    var kind: String = ""
     var windows: [UsageWindow] = []
     var capturedAt: Date?
     var source: String?
@@ -77,6 +79,7 @@ struct ProviderState: Identifiable, Sendable {
             return ProviderState(
                 id: provider.id,
                 name: provider.name,
+                kind: provider.kind,
                 windows: reading.windows,
                 capturedAt: reading.capturedAt,
                 source: reading.source
@@ -86,6 +89,7 @@ struct ProviderState: Identifiable, Sendable {
             return ProviderState(
                 id: provider.id,
                 name: provider.name,
+                kind: provider.kind,
                 error: error.localizedDescription,
                 shortError: (error as? MeterError)?.shortMessage
             )

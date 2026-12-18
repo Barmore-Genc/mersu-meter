@@ -24,6 +24,7 @@ swiftc \
 
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+cp -R Resources/Providers "$APP/Contents/Resources/Providers"
 ditto Vendor/Sparkle.framework "$APP/Contents/Frameworks/Sparkle.framework"
 ./scripts/sign-app.sh "$APP" -
 
