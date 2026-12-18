@@ -119,13 +119,13 @@ private struct MenuBarList: View {
                             .foregroundStyle(shown ? .primary : .secondary)
                         Spacer(minLength: 0)
                     }
-                    .frame(height: 20)
+                    .frame(height: 24)
                     .listRowInsets(EdgeInsets(top: 0, leading: 2, bottom: 0, trailing: 2))
                     .listRowSeparator(.hidden)
                 case .divider:
                     Divider()
                         .moveDisabled(true)
-                        .frame(height: 9)
+                        .frame(height: 12)
                         .listRowInsets(EdgeInsets(top: 0, leading: 2, bottom: 0, trailing: 2))
                         .listRowSeparator(.hidden)
                 }
@@ -138,12 +138,17 @@ private struct MenuBarList: View {
         .scrollContentBackground(.hidden)
         .contentMargins(.zero, for: .scrollContent)
         .scrollDisabled(true)
-        .environment(\.defaultMinListRowHeight, 20)
+        .environment(\.defaultMinListRowHeight, 24)
         .frame(height: height(of: rows))
+        .padding(.bottom, 4)
     }
 
+    /// The list adds its own spacing around each row, so leave room for it and
+    /// for the rows to breathe; otherwise the last row runs into the hint below.
     private func height(of rows: [MenuBarRow]) -> CGFloat {
-        rows.reduce(0) { total, row in total + (row.isDivider ? 9 : 20) }
+        let providers = rows.filter { !$0.isDivider }.count
+        let dividers = rows.count - providers
+        return CGFloat(providers) * 26 + CGFloat(dividers) * 14 + 12
     }
 }
 
