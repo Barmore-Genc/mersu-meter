@@ -121,6 +121,10 @@ The file is `~/Library/Application Support/Mersu Meter/meter.log`, and rolls ove
 
 Kinds: `claude`, `synthetic`, `opencode`, `openrouter`, `command`.
 
+### Menu bar
+
+Settings → Menu bar lists every provider. The ones above the line show in the menu bar in that order; drag one below the line to leave it out, and drag it back up to show it again. With one provider the menu bar shows its first two windows, like `45% / 12%`. With more than one, each reading carries its provider's name, like `Claude 45% / 12% · OpenRouter 30%`. One provider always stays above the line.
+
 ### Custom providers
 
 `command` runs a shell command and maps JSON fields to windows. `scale` divides the value, so `100` turns a percentage into a fraction:

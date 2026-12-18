@@ -21,21 +21,11 @@ struct SettingsView: View {
 
                     if store.states.count > 1 {
                         block("Menu bar") {
-                            HStack {
-                                Text("Shows")
-                                Spacer()
-                                Picker("", selection: Binding(
-                                    get: { store.menuBarProviderID ?? store.states.first?.id ?? "" },
-                                    set: { store.menuBarProviderID = $0 }
-                                )) {
-                                    ForEach(store.states) { state in
-                                        Text(state.name).tag(state.id)
-                                    }
-                                }
-                                .labelsHidden()
-                                .pickerStyle(.menu)
-                                .fixedSize()
-                            }
+                            MenuBarList(store: store)
+                            Text("Drag to reorder. Drop a source below the line to keep it out of the menu bar.")
+                                .font(.system(size: 10))
+                                .foregroundStyle(.tertiary)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
 
@@ -108,6 +98,52 @@ struct SettingsView: View {
             get: { drafts[kind] ?? "" },
             set: { drafts[kind] = $0 }
         )
+    }
+}
+
+private struct MenuBarList: View {
+    @ObservedObject var store: Store
+
+    var body: some View {
+        let rows = store.menuBarRows
+        List {
+            ForEach(rows) { row in
+                switch row {
+                case .provider(_, let name, let shown):
+                    HStack(spacing: 6) {
+                        Image(systemName: "line.3.horizontal")
+                            .font(.system(size: 9))
+                            .foregroundStyle(.tertiary)
+                        Text(name)
+                            .font(.system(size: 12))
+                            .foregroundStyle(shown ? .primary : .secondary)
+                        Spacer(minLength: 0)
+                    }
+                    .frame(height: 20)
+                    .listRowInsets(EdgeInsets(top: 0, leading: 2, bottom: 0, trailing: 2))
+                    .listRowSeparator(.hidden)
+                case .divider:
+                    Divider()
+                        .moveDisabled(true)
+                        .frame(height: 9)
+                        .listRowInsets(EdgeInsets(top: 0, leading: 2, bottom: 0, trailing: 2))
+                        .listRowSeparator(.hidden)
+                }
+            }
+            .onMove { source, destination in
+                store.moveMenuBarRows(from: source, to: destination)
+            }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .contentMargins(.zero, for: .scrollContent)
+        .scrollDisabled(true)
+        .environment(\.defaultMinListRowHeight, 20)
+        .frame(height: height(of: rows))
+    }
+
+    private func height(of rows: [MenuBarRow]) -> CGFloat {
+        rows.reduce(0) { total, row in total + (row.isDivider ? 9 : 20) }
     }
 }
 

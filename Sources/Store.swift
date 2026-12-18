@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import ServiceManagement
+import SwiftUI
 
 enum LaunchAtLogin {
     static var status: SMAppService.Status { SMAppService.mainApp.status }
@@ -49,6 +50,29 @@ enum RefreshTrigger: Equatable {
     }
 }
 
+/// One line of the Menu bar list in Settings.
+enum MenuBarRow: Identifiable, Equatable {
+    case provider(id: String, name: String, shown: Bool)
+    case divider
+
+    var id: String {
+        switch self {
+        case .provider(let id, _, _): return id
+        case .divider: return "\u{0}divider"
+        }
+    }
+
+    var providerID: String? {
+        if case .provider(let id, _, _) = self { return id }
+        return nil
+    }
+
+    var isDivider: Bool {
+        if case .divider = self { return true }
+        return false
+    }
+}
+
 @MainActor
 final class Store: ObservableObject {
     @Published private(set) var states: [ProviderState] = []
@@ -68,9 +92,11 @@ final class Store: ObservableObject {
         didSet { if displayOff != oldValue { onStatesChange?() } }
     }
 
-    @Published var menuBarProviderID: String? = UserDefaults.standard.string(forKey: "menuBarProvider") {
+    /// Which providers the menu bar shows and in what order, with the ones left
+    /// out below the divider.
+    @Published private(set) var menuBarLayout: MenuBarLayout = Prefs.menuBarLayout {
         didSet {
-            UserDefaults.standard.set(menuBarProviderID, forKey: "menuBarProvider")
+            Prefs.menuBarLayout = menuBarLayout
             onStatesChange?()
         }
     }
@@ -104,41 +130,107 @@ final class Store: ObservableObject {
         return "Mersu Meter"
     }
 
-    var menuBarProvider: ProviderState? {
-        if let menuBarProviderID, let match = states.first(where: { $0.id == menuBarProviderID }) {
-            return match
+    /// Providers the menu bar shows, in the order the user put them. A layout
+    /// that matches no current provider falls back to the first provider with
+    /// numbers, which is what the meter showed before there was a choice.
+    var menuBarProviders: [ProviderState] {
+        menuBarShownIDs.compactMap { id in states.first { $0.id == id } }
+    }
+
+    var menuBarShownIDs: [String] {
+        let known = Set(states.map(\.id))
+        let arranged = menuBarLayout.shown.filter { known.contains($0) }
+        if !arranged.isEmpty { return arranged }
+        if let first = states.first(where: { !$0.windows.isEmpty }) ?? states.first {
+            return [first.id]
         }
-        return states.first { !$0.windows.isEmpty } ?? states.first
+        return []
+    }
+
+    /// Providers below the divider, in the order the user put them, with any
+    /// provider the layout has not seen yet at the end.
+    var menuBarHiddenIDs: [String] {
+        let known = Set(states.map(\.id))
+        let shown = Set(menuBarShownIDs)
+        var hidden = menuBarLayout.hidden.filter { known.contains($0) && !shown.contains($0) }
+        for state in states where !shown.contains(state.id) && !hidden.contains(state.id) {
+            hidden.append(state.id)
+        }
+        return hidden
+    }
+
+    /// Every provider as the Menu bar list in Settings draws it: the ones the
+    /// menu bar shows, a divider, then the ones it leaves out.
+    var menuBarRows: [MenuBarRow] {
+        let names = Dictionary(states.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+        var rows = menuBarShownIDs.compactMap { id in names[id].map { MenuBarRow.provider(id: id, name: $0, shown: true) } }
+        rows.append(.divider)
+        rows += menuBarHiddenIDs.compactMap { id in names[id].map { MenuBarRow.provider(id: id, name: $0, shown: false) } }
+        return rows
+    }
+
+    /// A provider dragged above the divider is shown, one dragged below it is
+    /// left out. One provider always stays above the line, so the menu bar is
+    /// never left with nothing to show while there is a provider to show.
+    func moveMenuBarRows(from source: IndexSet, to destination: Int) {
+        var rows = menuBarRows
+        guard let divider = rows.firstIndex(where: { $0.isDivider }), !source.contains(divider) else { return }
+        rows.move(fromOffsets: source, toOffset: destination)
+        guard let movedDivider = rows.firstIndex(where: { $0.isDivider }) else { return }
+        let shown = rows[..<movedDivider].compactMap(\.providerID)
+        guard !shown.isEmpty else { return }
+        let hidden = rows[(movedDivider + 1)...].compactMap(\.providerID)
+        menuBarLayout = MenuBarLayout(shown: shown, hidden: hidden)
     }
 
     var statusTitle: String {
-        guard let provider = menuBarProvider else { return "–" }
-        guard !provider.windows.isEmpty else { return provider.shortError ?? "–" }
-        let parts = provider.windows.prefix(2).map { percentText($0.used) }
-        return parts.isEmpty ? "–" : parts.joined(separator: " / ")
+        let providers = menuBarProviders
+        guard !providers.isEmpty else { return "–" }
+        let parts = providers.map { provider -> String in
+            let numbers: String
+            if provider.windows.isEmpty {
+                numbers = provider.shortError ?? "–"
+            } else {
+                numbers = provider.windows.prefix(2).map { percentText($0.used) }.joined(separator: " / ")
+            }
+            return providers.count > 1 ? "\(provider.name) \(numbers)" : numbers
+        }
+        return parts.joined(separator: " · ")
     }
 
     func statusAttributedTitle(font: NSFont) -> NSAttributedString {
-        guard let provider = menuBarProvider else { return placeholder(font) }
-        guard !provider.windows.isEmpty else {
-            return NSAttributedString(string: provider.shortError ?? "–", attributes: [
-                .font: font,
-                .foregroundColor: NSColor.secondaryLabelColor,
-            ])
-        }
-
+        let providers = menuBarProviders
+        guard !providers.isEmpty else { return placeholder(font) }
+        let labelled = providers.count > 1
+        let muted = NSColor.labelColor.withAlphaComponent(0.5)
         let title = NSMutableAttributedString()
-        for (index, window) in provider.windows.prefix(2).enumerated() {
+
+        for (index, provider) in providers.enumerated() {
             if index > 0 {
-                title.append(NSAttributedString(string: " / ", attributes: [
+                title.append(NSAttributedString(string: " · ", attributes: [.font: font, .foregroundColor: muted]))
+            }
+            if labelled {
+                title.append(NSAttributedString(string: "\(provider.name) ", attributes: [
                     .font: font,
-                    .foregroundColor: NSColor.labelColor.withAlphaComponent(0.5),
+                    .foregroundColor: NSColor.secondaryLabelColor,
                 ]))
             }
-            title.append(NSAttributedString(string: percentText(window.used), attributes: [
-                .font: font,
-                .foregroundColor: window.needsAttention ? warningColor : NSColor.labelColor,
-            ]))
+            guard !provider.windows.isEmpty else {
+                title.append(NSAttributedString(string: provider.shortError ?? "–", attributes: [
+                    .font: font,
+                    .foregroundColor: NSColor.secondaryLabelColor,
+                ]))
+                continue
+            }
+            for (windowIndex, window) in provider.windows.prefix(2).enumerated() {
+                if windowIndex > 0 {
+                    title.append(NSAttributedString(string: " / ", attributes: [.font: font, .foregroundColor: muted]))
+                }
+                title.append(NSAttributedString(string: percentText(window.used), attributes: [
+                    .font: font,
+                    .foregroundColor: window.needsAttention ? warningColor : NSColor.labelColor,
+                ]))
+            }
         }
         return title
     }
