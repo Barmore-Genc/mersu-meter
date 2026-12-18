@@ -429,7 +429,7 @@ final class Store: ObservableObject {
                 }
             }
             self.noteChange(loaded)
-            self.states = providers.map { ProviderState(id: $0.id, name: $0.name, kind: $0.kind) }
+            self.states = providers.map { loaded[$0.id] ?? ProviderState(id: $0.id, name: $0.name, kind: $0.kind) }
             self.lastRefresh = Date()
             Log.info("refresh: done in \(seconds(since: started)), menu bar \(self.statusTitle)")
             // A refresh that finishes at once would end the arrow's turn before
