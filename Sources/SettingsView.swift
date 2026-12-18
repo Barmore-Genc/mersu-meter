@@ -22,7 +22,7 @@ struct SettingsView: View {
                     if store.states.count > 1 {
                         block("Menu bar") {
                             MenuBarList(store: store)
-                            Text("Drag to reorder, or use the arrows. A source below the line stays out of the menu bar.")
+                            Text("Drag or use the arrows to reorder. X hides a source from the menu bar, and + brings it back.")
                                 .font(.system(size: 10))
                                 .foregroundStyle(.tertiary)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -121,6 +121,7 @@ private struct MenuBarList: View {
                         Spacer(minLength: 2)
                         moveButton(id: id, name: name, by: -1, symbol: "chevron.up", verb: "up")
                         moveButton(id: id, name: name, by: 1, symbol: "chevron.down", verb: "down")
+                        visibilityButton(id: id, name: name, shown: shown)
                     }
                     .frame(height: 24)
                     .listRowInsets(EdgeInsets(top: 0, leading: 2, bottom: 0, trailing: 2))
@@ -129,15 +130,6 @@ private struct MenuBarList: View {
                     Divider()
                         .moveDisabled(true)
                         .frame(height: 12)
-                        .listRowInsets(EdgeInsets(top: 0, leading: 2, bottom: 0, trailing: 2))
-                        .listRowSeparator(.hidden)
-                case .placeholder:
-                    Text("Drop here to hide")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.tertiary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .frame(height: 20)
-                        .moveDisabled(true)
                         .listRowInsets(EdgeInsets(top: 0, leading: 2, bottom: 0, trailing: 2))
                         .listRowSeparator(.hidden)
                 }
@@ -170,16 +162,31 @@ private struct MenuBarList: View {
         .accessibilityLabel("Move \(name) \(verb)")
     }
 
+    private func visibilityButton(id: String, name: String, shown: Bool) -> some View {
+        Button {
+            if shown {
+                store.hideMenuBarProvider(id)
+            } else {
+                store.showMenuBarProvider(id)
+            }
+        } label: {
+            Image(systemName: shown ? "xmark" : "plus")
+                .font(.system(size: 10, weight: .semibold))
+                .frame(width: 18, height: 18)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .disabled(shown && !store.canHideMenuBarProvider(id))
+        .help(shown ? "Hide \(name) from the menu bar" : "Show \(name) in the menu bar")
+        .accessibilityLabel(shown ? "Hide \(name) from the menu bar" : "Show \(name) in the menu bar")
+    }
+
     /// The list adds its own spacing around each row, so leave room for it and
     /// for the rows to breathe; otherwise the last row runs into the hint below.
     private func height(of rows: [MenuBarRow]) -> CGFloat {
-        rows.reduce(0) { total, row in
-            switch row {
-            case .provider: return total + 26
-            case .divider: return total + 14
-            case .placeholder: return total + 22
-            }
-        } + 12
+        let providers = rows.filter { !$0.isDivider }.count
+        let dividers = rows.count - providers
+        return CGFloat(providers) * 26 + CGFloat(dividers) * 14 + 12
     }
 }
 

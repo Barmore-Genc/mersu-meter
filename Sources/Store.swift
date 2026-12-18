@@ -54,15 +54,11 @@ enum RefreshTrigger: Equatable {
 enum MenuBarRow: Identifiable, Equatable {
     case provider(id: String, name: String, shown: Bool)
     case divider
-    /// Empty space below the divider when nothing is hidden yet, so a row can
-    /// still be dragged down past the line.
-    case placeholder
 
     var id: String {
         switch self {
         case .provider(let id, _, _): return id
         case .divider: return "\u{0}divider"
-        case .placeholder: return "\u{0}placeholder"
         }
     }
 
@@ -73,11 +69,6 @@ enum MenuBarRow: Identifiable, Equatable {
 
     var isDivider: Bool {
         if case .divider = self { return true }
-        return false
-    }
-
-    var isPlaceholder: Bool {
-        if case .placeholder = self { return true }
         return false
     }
 }
@@ -172,43 +163,40 @@ final class Store: ObservableObject {
     }
 
     /// Every provider as the Menu bar list in Settings draws it: the ones the
-    /// menu bar shows, a divider, then the ones it leaves out. With nothing
-    /// below the divider yet, an empty row stands there as the drop target.
+    /// menu bar shows, a divider, then the ones it leaves out.
     var menuBarRows: [MenuBarRow] {
         let names = Dictionary(states.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
         var rows = menuBarShownIDs.compactMap { id in names[id].map { MenuBarRow.provider(id: id, name: $0, shown: true) } }
         rows.append(.divider)
-        let hidden = menuBarHiddenIDs.compactMap { id in names[id].map { MenuBarRow.provider(id: id, name: $0, shown: false) } }
-        rows += hidden.isEmpty ? [.placeholder] : hidden
+        rows += menuBarHiddenIDs.compactMap { id in names[id].map { MenuBarRow.provider(id: id, name: $0, shown: false) } }
         return rows
     }
 
-    /// A provider dragged above the divider is shown, one dragged below it is
-    /// left out. One provider always stays above the line, so the menu bar is
-    /// never left with nothing to show while there is a provider to show.
+    /// A drag only reorders within one side of the divider. Hiding and showing
+    /// are the X and + buttons' job.
     func moveMenuBarRows(from source: IndexSet, to destination: Int) {
         var rows = menuBarRows
         guard let divider = rows.firstIndex(where: { $0.isDivider }),
-              !source.contains(divider),
-              !source.contains(where: { rows.indices.contains($0) && rows[$0].isPlaceholder }) else { return }
+              !source.contains(divider) else { return }
+        let moved = source.compactMap { rows.indices.contains($0) ? rows[$0].providerID : nil }
+        let wasShown = source.allSatisfy { $0 < divider }
         rows.move(fromOffsets: source, toOffset: destination)
+        guard let movedDivider = rows.firstIndex(where: { $0.isDivider }) else { return }
+        for id in moved {
+            guard let index = rows.firstIndex(where: { $0.providerID == id }) else { return }
+            guard (index < movedDivider) == wasShown else { return }
+        }
         apply(rows)
     }
 
-    /// Whether a provider has a row to trade places with in that direction,
-    /// and the swap leaves something above the divider.
+    /// Whether a provider has another provider of its own group in that
+    /// direction to trade places with.
     func canMoveMenuBarProvider(_ id: String, by offset: Int) -> Bool {
         let rows = menuBarRows
         guard let index = rows.firstIndex(where: { $0.providerID == id }) else { return false }
         let target = index + offset
-        guard rows.indices.contains(target), !rows[target].isPlaceholder else { return false }
-        if rows[target].isDivider {
-            guard let divider = rows.firstIndex(where: { $0.isDivider }) else { return false }
-            if index < divider {
-                return rows[..<divider].compactMap(\.providerID).count > 1
-            }
-        }
-        return true
+        guard rows.indices.contains(target) else { return false }
+        return rows[target].providerID != nil
     }
 
     func moveMenuBarProvider(_ id: String, by offset: Int) {
@@ -217,6 +205,28 @@ final class Store: ObservableObject {
         var rows = menuBarRows
         rows.swapAt(index, index + offset)
         apply(rows)
+    }
+
+    /// One provider always stays above the divider, so the menu bar is never
+    /// left with nothing to show while there is a provider to show.
+    func canHideMenuBarProvider(_ id: String) -> Bool {
+        menuBarShownIDs.contains(id) && menuBarShownIDs.count > 1
+    }
+
+    func hideMenuBarProvider(_ id: String) {
+        guard canHideMenuBarProvider(id) else { return }
+        menuBarLayout = MenuBarLayout(
+            shown: menuBarShownIDs.filter { $0 != id },
+            hidden: [id] + menuBarHiddenIDs.filter { $0 != id }
+        )
+    }
+
+    func showMenuBarProvider(_ id: String) {
+        guard menuBarHiddenIDs.contains(id) else { return }
+        menuBarLayout = MenuBarLayout(
+            shown: menuBarShownIDs + [id],
+            hidden: menuBarHiddenIDs.filter { $0 != id }
+        )
     }
 
     private func apply(_ rows: [MenuBarRow]) {

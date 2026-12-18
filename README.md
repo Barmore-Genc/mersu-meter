@@ -125,7 +125,7 @@ Kinds: `claude`, `synthetic`, `opencode`, `openrouter`, `command`.
 
 ### Menu bar
 
-Settings → Menu bar lists every provider. The ones above the line show in the menu bar in that order; drag one below the line to leave it out, and drag it back up to show it again. Each row also has up and down arrow buttons, so the order can be changed with a keyboard or VoiceOver. Each reading starts with its provider's mark, like `[Claude] 45% / 12% · [OpenRouter] 30%`. A command provider has no mark of its own, so it falls back to its name. One provider always stays above the line.
+Settings → Menu bar lists every provider. The ones above the line show in the menu bar in that order, and the ones below it stay out. Drag a row, or use its up and down arrows, to reorder within either group; the X hides a shown provider and the + brings a hidden one back. The arrows and buttons carry VoiceOver labels, so none of it needs a mouse. Each reading starts with its provider's mark, like `[Claude] 45% / 12% · [OpenRouter] 30%`. A command provider has no mark of its own, so it falls back to its name. One provider always stays above the line.
 
 ### Custom providers
 
