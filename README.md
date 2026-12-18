@@ -1,4 +1,4 @@
-# Meter
+# <img src="Resources/MersuMeter.svg" width="40" height="40" alt=""> Meter
 
 A menu bar app for subscription and API usage. It shows what is used and when it resets, and turns the text red when the current rate would run the allowance out before the reset.
 
