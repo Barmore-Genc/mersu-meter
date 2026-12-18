@@ -66,6 +66,8 @@ open "build/Mersu Meter.app"
 
 The bundle is ad-hoc signed, which is enough for login items and Keychain items on this machine.
 
+The app icon is `Resources/AppIcon.icns`, which `build.sh` copies into the bundle under the name `Info.plist` gives in `CFBundleIconFile`. It is drawn from `Resources/MersuMeter.svg`; `scripts/make-icon.sh` regenerates the icns from that SVG with `rsvg-convert` and ImageMagick, which only that script needs.
+
 The build embeds [Sparkle](https://sparkle-project.org) 2.10.1 for updates. It is not committed: `scripts/fetch-sparkle.sh` downloads the pinned release into `Vendor/`, checks its SHA-256 first, and `build.sh` calls it when `Vendor/` is empty. That first build needs the network; after it, builds are offline.
 
 ## Updates

@@ -23,6 +23,7 @@ swiftc \
   -o "$APP/Contents/MacOS/Mersu Meter"
 
 cp Resources/Info.plist "$APP/Contents/Info.plist"
+cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 ditto Vendor/Sparkle.framework "$APP/Contents/Frameworks/Sparkle.framework"
 ./scripts/sign-app.sh "$APP" -
 
