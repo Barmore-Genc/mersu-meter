@@ -54,11 +54,15 @@ enum RefreshTrigger: Equatable {
 enum MenuBarRow: Identifiable, Equatable {
     case provider(id: String, name: String, shown: Bool)
     case divider
+    /// Empty space below the divider when nothing is hidden yet, so a row can
+    /// still be dragged down past the line.
+    case placeholder
 
     var id: String {
         switch self {
         case .provider(let id, _, _): return id
         case .divider: return "\u{0}divider"
+        case .placeholder: return "\u{0}placeholder"
         }
     }
 
@@ -69,6 +73,11 @@ enum MenuBarRow: Identifiable, Equatable {
 
     var isDivider: Bool {
         if case .divider = self { return true }
+        return false
+    }
+
+    var isPlaceholder: Bool {
+        if case .placeholder = self { return true }
         return false
     }
 }
@@ -163,12 +172,14 @@ final class Store: ObservableObject {
     }
 
     /// Every provider as the Menu bar list in Settings draws it: the ones the
-    /// menu bar shows, a divider, then the ones it leaves out.
+    /// menu bar shows, a divider, then the ones it leaves out. With nothing
+    /// below the divider yet, an empty row stands there as the drop target.
     var menuBarRows: [MenuBarRow] {
         let names = Dictionary(states.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
         var rows = menuBarShownIDs.compactMap { id in names[id].map { MenuBarRow.provider(id: id, name: $0, shown: true) } }
         rows.append(.divider)
-        rows += menuBarHiddenIDs.compactMap { id in names[id].map { MenuBarRow.provider(id: id, name: $0, shown: false) } }
+        let hidden = menuBarHiddenIDs.compactMap { id in names[id].map { MenuBarRow.provider(id: id, name: $0, shown: false) } }
+        rows += hidden.isEmpty ? [.placeholder] : hidden
         return rows
     }
 
@@ -177,12 +188,42 @@ final class Store: ObservableObject {
     /// never left with nothing to show while there is a provider to show.
     func moveMenuBarRows(from source: IndexSet, to destination: Int) {
         var rows = menuBarRows
-        guard let divider = rows.firstIndex(where: { $0.isDivider }), !source.contains(divider) else { return }
+        guard let divider = rows.firstIndex(where: { $0.isDivider }),
+              !source.contains(divider),
+              !source.contains(where: { rows.indices.contains($0) && rows[$0].isPlaceholder }) else { return }
         rows.move(fromOffsets: source, toOffset: destination)
-        guard let movedDivider = rows.firstIndex(where: { $0.isDivider }) else { return }
-        let shown = rows[..<movedDivider].compactMap(\.providerID)
+        apply(rows)
+    }
+
+    /// Whether a provider has a row to trade places with in that direction,
+    /// and the swap leaves something above the divider.
+    func canMoveMenuBarProvider(_ id: String, by offset: Int) -> Bool {
+        let rows = menuBarRows
+        guard let index = rows.firstIndex(where: { $0.providerID == id }) else { return false }
+        let target = index + offset
+        guard rows.indices.contains(target), !rows[target].isPlaceholder else { return false }
+        if rows[target].isDivider {
+            guard let divider = rows.firstIndex(where: { $0.isDivider }) else { return false }
+            if index < divider {
+                return rows[..<divider].compactMap(\.providerID).count > 1
+            }
+        }
+        return true
+    }
+
+    func moveMenuBarProvider(_ id: String, by offset: Int) {
+        guard canMoveMenuBarProvider(id, by: offset),
+              let index = menuBarRows.firstIndex(where: { $0.providerID == id }) else { return }
+        var rows = menuBarRows
+        rows.swapAt(index, index + offset)
+        apply(rows)
+    }
+
+    private func apply(_ rows: [MenuBarRow]) {
+        guard let divider = rows.firstIndex(where: { $0.isDivider }) else { return }
+        let shown = rows[..<divider].compactMap(\.providerID)
         guard !shown.isEmpty else { return }
-        let hidden = rows[(movedDivider + 1)...].compactMap(\.providerID)
+        let hidden = rows[(divider + 1)...].compactMap(\.providerID)
         menuBarLayout = MenuBarLayout(shown: shown, hidden: hidden)
     }
 

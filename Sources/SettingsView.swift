@@ -22,7 +22,7 @@ struct SettingsView: View {
                     if store.states.count > 1 {
                         block("Menu bar") {
                             MenuBarList(store: store)
-                            Text("Drag to reorder. Drop a source below the line to keep it out of the menu bar.")
+                            Text("Drag to reorder, or use the arrows. A source below the line stays out of the menu bar.")
                                 .font(.system(size: 10))
                                 .foregroundStyle(.tertiary)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -109,15 +109,18 @@ private struct MenuBarList: View {
         List {
             ForEach(rows) { row in
                 switch row {
-                case .provider(_, let name, let shown):
+                case .provider(let id, let name, let shown):
                     HStack(spacing: 6) {
                         Image(systemName: "line.3.horizontal")
                             .font(.system(size: 9))
                             .foregroundStyle(.tertiary)
+                            .accessibilityHidden(true)
                         Text(name)
                             .font(.system(size: 12))
                             .foregroundStyle(shown ? .primary : .secondary)
-                        Spacer(minLength: 0)
+                        Spacer(minLength: 2)
+                        moveButton(id: id, name: name, by: -1, symbol: "chevron.up", verb: "up")
+                        moveButton(id: id, name: name, by: 1, symbol: "chevron.down", verb: "down")
                     }
                     .frame(height: 24)
                     .listRowInsets(EdgeInsets(top: 0, leading: 2, bottom: 0, trailing: 2))
@@ -126,6 +129,15 @@ private struct MenuBarList: View {
                     Divider()
                         .moveDisabled(true)
                         .frame(height: 12)
+                        .listRowInsets(EdgeInsets(top: 0, leading: 2, bottom: 0, trailing: 2))
+                        .listRowSeparator(.hidden)
+                case .placeholder:
+                    Text("Drop here to hide")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.tertiary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .frame(height: 20)
+                        .moveDisabled(true)
                         .listRowInsets(EdgeInsets(top: 0, leading: 2, bottom: 0, trailing: 2))
                         .listRowSeparator(.hidden)
                 }
@@ -143,12 +155,31 @@ private struct MenuBarList: View {
         .padding(.bottom, 4)
     }
 
+    private func moveButton(id: String, name: String, by offset: Int, symbol: String, verb: String) -> some View {
+        Button {
+            store.moveMenuBarProvider(id, by: offset)
+        } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 9, weight: .semibold))
+                .frame(width: 18, height: 18)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .disabled(!store.canMoveMenuBarProvider(id, by: offset))
+        .help("Move \(name) \(verb)")
+        .accessibilityLabel("Move \(name) \(verb)")
+    }
+
     /// The list adds its own spacing around each row, so leave room for it and
     /// for the rows to breathe; otherwise the last row runs into the hint below.
     private func height(of rows: [MenuBarRow]) -> CGFloat {
-        let providers = rows.filter { !$0.isDivider }.count
-        let dividers = rows.count - providers
-        return CGFloat(providers) * 26 + CGFloat(dividers) * 14 + 12
+        rows.reduce(0) { total, row in
+            switch row {
+            case .provider: return total + 26
+            case .divider: return total + 14
+            case .placeholder: return total + 22
+            }
+        } + 12
     }
 }
 
