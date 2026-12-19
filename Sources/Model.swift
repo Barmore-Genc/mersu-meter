@@ -14,12 +14,28 @@ struct UsageWindow: Identifiable, Sendable, Codable {
     var period: TimeInterval? = nil
     /// Amounts worth showing instead of a percentage, like "$25.50 of $100.00".
     var detail: String?
+    /// Money a window is measured in, when the provider reports amounts.
+    var spent: Double? = nil
+    var limit: Double? = nil
+    var currency: String? = nil
+    /// True when spend has no cap to measure a percentage against, like usage
+    /// credits without a monthly limit. `detail` carries the spend instead.
+    var uncapped: Bool? = nil
+
+    var isUncapped: Bool { uncapped == true }
+
+    /// Money left under the cap, when the provider reports both spend and a cap.
+    var remainingAmount: Double? {
+        guard let spent, let limit, limit > 0 else { return nil }
+        return max(0, limit - spent)
+    }
 
     /// Whether the current average rate runs the allowance out before it resets.
     func pace(now: Date = Date()) -> Pace {
         // A window that refills at its next mark is not racing a reset, so the
         // average rate says nothing about running out.
         guard regenAmount == nil else { return .unknown }
+        guard !isUncapped else { return .unknown }
         guard let resetsAt, let period, period > 0, used > 0 else { return .unknown }
         let start = resetsAt.addingTimeInterval(-period)
         let elapsed = now.timeIntervalSince(start)
@@ -44,6 +60,7 @@ extension UsageWindow {
     /// Red is for two cases only: the allowance is nearly gone, or the current
     /// average rate runs it out before it resets.
     var needsAttention: Bool {
+        if isUncapped { return false }
         if used >= 0.9 { return true }
         if case .runningOut = pace() { return true }
         return false
@@ -73,7 +90,10 @@ struct ProviderState: Identifiable, Sendable {
         do {
             let reading = try await provider.load(context)
             let summary = reading.windows
-                .map { "\($0.short) \(Int(($0.used * 100).rounded()))%" }
+                .map { window -> String in
+                    if window.isUncapped { return "\(window.short) \(window.detail ?? "on")" }
+                    return "\(window.short) \(Int((window.used * 100).rounded()))%"
+                }
                 .joined(separator: ", ")
             Log.info("\(provider.id): \(summary.isEmpty ? "no windows" : summary) in \(seconds(since: started))")
             return ProviderState(

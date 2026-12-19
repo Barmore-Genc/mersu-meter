@@ -83,6 +83,7 @@ final class Store: ObservableObject {
     @Published private(set) var signedIn: Bool?
     @Published private(set) var claudeEnabled = Prefs.claudeEnabled
     @Published private(set) var launchAtLoginEnabled = LaunchAtLogin.isEnabled
+    @Published private(set) var cliInstall = CLIInstall.Status()
     /// Shown in the menu bar, so a meter that wrongly thinks the Mac is asleep or
     /// locked says so, and a click puts it right again.
     @Published private(set) var away = false {
@@ -242,10 +243,11 @@ final class Store: ObservableObject {
         guard !providers.isEmpty else { return "–" }
         let parts = providers.map { provider -> String in
             let numbers: String
-            if provider.windows.isEmpty {
-                numbers = provider.shortError ?? "–"
+            let measured = provider.windows.filter { !$0.isUncapped }
+            if measured.isEmpty {
+                numbers = provider.windows.first?.detail ?? provider.shortError ?? "–"
             } else {
-                numbers = provider.windows.prefix(2).map { percentText($0.used) }.joined(separator: " / ")
+                numbers = measured.prefix(2).map { percentText($0.used) }.joined(separator: " / ")
             }
             return providers.count > 1 ? "\(provider.name) \(numbers)" : numbers
         }
@@ -272,14 +274,16 @@ final class Store: ObservableObject {
                     .foregroundColor: NSColor.secondaryLabelColor,
                 ]))
             }
-            guard !provider.windows.isEmpty else {
-                title.append(NSAttributedString(string: provider.shortError ?? "–", attributes: [
+            let measured = provider.windows.filter { !$0.isUncapped }
+            guard !measured.isEmpty else {
+                let text = provider.windows.first?.detail ?? provider.shortError ?? "–"
+                title.append(NSAttributedString(string: text, attributes: [
                     .font: font,
                     .foregroundColor: NSColor.secondaryLabelColor,
                 ]))
                 continue
             }
-            for (windowIndex, window) in provider.windows.prefix(2).enumerated() {
+            for (windowIndex, window) in measured.prefix(2).enumerated() {
                 if windowIndex > 0 {
                     title.append(NSAttributedString(string: " / ", attributes: [.font: font, .foregroundColor: muted]))
                 }
@@ -592,6 +596,36 @@ final class Store: ObservableObject {
 
     func refreshLaunchAtLogin() {
         launchAtLoginEnabled = LaunchAtLogin.isEnabled
+    }
+
+    // MARK: - Command line tool
+
+    func refreshCLIInstall() {
+        cliInstall = CLIInstall.status()
+    }
+
+    func installCLI() {
+        do {
+            let path = try CLIInstall.install()
+            cliInstall = CLIInstall.status()
+            banner = "Command line tool installed at \(path). Try mersu-meter --help."
+        } catch {
+            Log.error("cli install: \(error.localizedDescription)")
+            banner = "Could not install the command line tool: \(error.localizedDescription)"
+            cliInstall = CLIInstall.status()
+        }
+    }
+
+    func removeCLI() {
+        do {
+            try CLIInstall.uninstall()
+            cliInstall = CLIInstall.status()
+            banner = "Command line tool removed."
+        } catch {
+            Log.error("cli install: \(error.localizedDescription)")
+            banner = "Could not remove the command line tool: \(error.localizedDescription)"
+            cliInstall = CLIInstall.status()
+        }
     }
 
     func report(_ error: Error) {

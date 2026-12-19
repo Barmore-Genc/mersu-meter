@@ -252,7 +252,10 @@ struct TokenProvider: UsageProvider {
                     used: clamp01(spend / limit),
                     resetsAt: timestamp(budget["resets_at"]),
                     period: period(for: interval),
-                    detail: "\(dollars(spend)) of \(dollars(limit))"
+                    detail: "\(dollars(spend)) of \(dollars(limit))",
+                    spent: spend,
+                    limit: limit,
+                    currency: "USD"
                 ))
             }
         }
@@ -267,7 +270,10 @@ struct TokenProvider: UsageProvider {
                 used: clamp01(spend / limit),
                 resetsAt: timestamp(data["resets_at"]),
                 period: period(for: interval),
-                detail: "\(dollars(spend)) of \(dollars(limit))"
+                detail: "\(dollars(spend)) of \(dollars(limit))",
+                spent: spend,
+                limit: limit,
+                currency: "USD"
             ))
         }
 
@@ -282,7 +288,10 @@ struct TokenProvider: UsageProvider {
                     label: "Credits",
                     used: clamp01(spent / total),
                     resetsAt: nil,
-                    detail: "\(dollars(spent)) of \(dollars(total))"
+                    detail: "\(dollars(spent)) of \(dollars(total))",
+                    spent: spent,
+                    limit: total,
+                    currency: "USD"
                 ))
             }
         }

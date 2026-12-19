@@ -44,6 +44,10 @@ struct SettingsView: View {
                         .onAppear { store.refreshLaunchAtLogin() }
                     }
 
+                    block("Command line") {
+                        CommandLineSection(store: store)
+                    }
+
                     if let banner = store.banner {
                         Text(banner)
                             .font(.system(size: 11))
@@ -271,6 +275,57 @@ private struct ClaudeSection: View {
         case false: return "Not signed in to Claude Code"
         case nil: return store.cliPath == nil ? "Claude Code not found" : "Checking sign-in…"
         }
+    }
+}
+
+private struct CommandLineSection: View {
+    @ObservedObject var store: Store
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(store.cliInstall.path != nil ? Color.green : Color.secondary.opacity(0.4))
+                    .frame(width: 8, height: 8)
+                Text(statusText)
+                    .font(.system(size: 12))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(store.cliInstall.path ?? "Not installed")
+                Spacer(minLength: 4)
+                if store.cliInstall.path != nil {
+                    Button("Remove") { store.removeCLI() }
+                        .font(.system(size: 11))
+                        .disabled(!store.cliInstall.managed)
+                    Button("Reinstall") { store.installCLI() }
+                        .font(.system(size: 11))
+                } else {
+                    Button("Install") { store.installCLI() }
+                        .font(.system(size: 11))
+                }
+            }
+
+            Text("Install the mersu-meter command to read limits and remaining credits from Terminal or hand them to an AI agent. Try mersu-meter, mersu-meter claude or mersu-meter --json.")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if let path = store.cliInstall.path, !store.cliInstall.inPath {
+                Text("\(URL(fileURLWithPath: path).deletingLastPathComponent().path) is not in your shell's PATH. Add it to run mersu-meter by name.")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.vertical, 2)
+        .onAppear { store.refreshCLIInstall() }
+    }
+
+    private var statusText: String {
+        guard let path = store.cliInstall.path else { return "Not installed" }
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let shown = path.hasPrefix(home) ? "~" + path.dropFirst(home.count) : path
+        return "Installed at \(shown)"
     }
 }
 

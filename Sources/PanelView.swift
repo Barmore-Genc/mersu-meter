@@ -121,13 +121,17 @@ private struct WindowRow: View {
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                 Spacer()
-                Text(percentText(window.used))
-                    .font(.system(size: 11, weight: .medium))
-                    .monospacedDigit()
-                    .foregroundStyle(window.needsAttention ? warning : .primary)
+                if !window.isUncapped {
+                    Text(percentText(window.used))
+                        .font(.system(size: 11, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(window.needsAttention ? warning : .primary)
+                }
             }
 
-            UsageBar(used: window.used, needsAttention: window.needsAttention, warning: warning)
+            if !window.isUncapped {
+                UsageBar(used: window.used, needsAttention: window.needsAttention, warning: warning)
+            }
 
             if let caption {
                 Text(caption)

@@ -8,7 +8,7 @@ Built for macOS 14 and later. Single Swift target, no dependencies.
 
 | Provider | Source | Needs |
 | --- | --- | --- |
-| Claude | Claude Code's own `/usage` | Claude Code signed in |
+| Claude | Claude Code's own `/usage` (plan limits and usage credits) | Claude Code signed in |
 | Synthetic | `GET https://api.synthetic.new/v2/quotas` | API key |
 | OpenCode Go | `GET https://opencode.ai/inference/go/v1/usage` (falls back to `/zen/go/v1/usage`) | API key |
 | OpenRouter | `GET https://openrouter.ai/api/v1/key`, then `/api/v1/credits` when the key has no limit | API key |
@@ -43,6 +43,16 @@ Meter also writes a settings file of its own at `~/Library/Application Support/M
 
 The Claude Code CLI has to be signed in (`claude auth login`), which is separate from signing in to Claude.app.
 
+### Claude usage credits
+
+Usage credits (Anthropic's new name for extra usage) are the pay-as-you-go overage balance a Pro, Max, Ultra, Team or Enterprise subscription can use after a plan limit is reached. These are the subscription's usage credits, not Claude Platform / Console API credits.
+
+Meter reads them the same way it reads plan limits: from Claude Code's own `/usage`, with no credential read and no direct call to Anthropic. `/usage` is run with `--output-format stream-json --verbose`, whose assistant event carries a structured `usage_report`. Its `rate_limits.extra_usage` block has `is_enabled`, `used_credits`, `monthly_limit`, `utilization` and `currency`, with amounts in minor units (cents for USD), as Anthropic documents for the Agent SDK's `SDKUsageReport`. The same report's `rate_limits.limits` rows also give exact reset timestamps for the session and week windows, including model-scoped weeks.
+
+On copies that print the usage-credits row in the `/usage` text instead, Meter also reads that: a `Usage credits` header over `$12.34 / $50.00 spent`, or a line like `Extra usage: 12.34 / 50.00 USD spent`.
+
+While usage credits are on, Claude's panel shows a `Usage credits` row with the share spent, `$12.34 of $50.00 spent`, and the reset time when one is reported. When no monthly limit is set, there is no bar or percentage, only how much has been spent. With usage credits off, no row is shown, matching `/usage`. The CLI prints the same row with the remaining percent and remaining dollar amount, and `--json` includes `amount_spent`, `amount_limit`, `amount_remaining`, `currency` and `uncapped`.
+
 More than one copy can be installed, and an old one may not understand the flags above. Meter tries them in turn once, at launch, and stays with the first that answers: the login shell's `claude`, then the usual install paths, then the copy inside Claude.app. The Logs window says which one it picked and why the others were skipped.
 
 Settings → Claude Code → Show Claude Code usage turns all of it off. With the switch off, Meter never looks for the CLI, never runs it, and shows no Claude row, so removing Claude Code from the Mac leaves nothing behind in the app.
@@ -69,6 +79,37 @@ The bundle is ad-hoc signed, which is enough for login items and Keychain items 
 The app icon is `Resources/AppIcon.icns`, which `build.sh` copies into the bundle under the name `Info.plist` gives in `CFBundleIconFile`. It is drawn from `Resources/MersuMeter.svg`; `scripts/make-icon.sh` regenerates the icns from that SVG with `rsvg-convert` and ImageMagick, which only that script needs.
 
 The build embeds [Sparkle](https://sparkle-project.org) 2.10.1 for updates. It is not committed: `scripts/fetch-sparkle.sh` downloads the pinned release into `Vendor/`, checks its SHA-256 first, and `build.sh` calls it when `Vendor/` is empty. That first build needs the network; after it, builds are offline.
+
+## Command line
+
+Settings → Command line has an **Install** button that adds a `mersu-meter` command to your PATH: a small wrapper that runs the app binary with `--cli`, placed in the first writable directory among `/opt/homebrew/bin`, `/usr/local/bin` and `~/.local/bin`. **Remove** deletes it again. Because it runs the same signed app binary, it reads the same `providers.json` and Keychain items without another copy of the program, and updates with the app. If the app is moved, press **Reinstall**.
+
+```bash
+mersu-meter                    # every configured provider
+mersu-meter claude             # Claude Code limits and usage credits
+mersu-meter openrouter         # one provider
+mersu-meter claude openrouter  # several providers
+mersu-meter list               # configured providers, no reads
+mersu-meter --json             # machine-readable output
+mersu-meter --help
+```
+
+Providers can be named by id, kind or name (`claude`, `synthetic`, `opencode`, `openrouter`, or a custom provider's id). With no provider named, every configured provider is read. The `Show Claude Code usage` switch is honored: while it is off, Meter does not run Claude Code from the app or the CLI.
+
+Reads are live, like pressing refresh in the app. Claude Code is still asked only through its own `/usage` command, with the non-paying setting, so the CLI never spends a model turn.
+
+Text output lists each window with used and remaining percentages, reset time, and for money windows the amount spent, cap and remaining amount:
+
+```text
+Claude (claude) — Claude Code · updated just now
+  Session (5h): 12% used · 88% left · resets in 3h 51m
+  Week (wk): 54% used · 46% left · resets Wed 23 Dec 08:00 · warning
+  Usage credits (credits): 24% used · 76% left · $12.05 of $50.00 spent · $37.95 left
+```
+
+`--json` (or `--format json`) prints one object with `schema_version`, `generated_at` and `providers[]`. Each provider has `id`, `name`, `kind`, `ok`, `error`, `source`, `captured_at` and `windows[]`. Each window has `id`, `short`, `label`, `used`, `used_percent`, `remaining_percent`, `resets_at`, `resets_in_seconds`, `period_seconds`, `detail`, `needs_attention`, `pace` and, when the window is measured in money, `amount_spent`, `amount_limit`, `amount_remaining` and `currency`. A window with no cap has `uncapped: true` and null percentages, because there is no bar to draw.
+
+Exit status is `0` when every requested provider answered, `1` when at least one could not be read (the JSON and text still include the others and the error), and `2` when the command line was not understood.
 
 ## Updates
 

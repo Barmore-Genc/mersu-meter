@@ -136,17 +136,31 @@ enum ClaudeProbe {
     ///     Current session: 2% used · resets Oct 12 at 7:10pm (Australia/Sydney)
     ///     Current week (all models): 48% used · resets Oct 14 at 5pm (Australia/Sydney)
     ///
-    /// The envelope around it says `num_turns: 0` and `total_cost_usd: 0`, which
-    /// is what makes this free to run.
+    /// The stream envelope around it says `num_turns: 0` and `total_cost_usd: 0`,
+    /// which is what makes this free to run. Its assistant event also carries a
+    /// structured `usage_report`, with exact reset times and the subscription's
+    /// usage credits (the pay-as-you-go overage balance), which the text leaves
+    /// out.
     private static func readUsage(cli: String, timeout: TimeInterval) async -> Outcome {
-        let command = "'\(cli)' -p \"/usage\" --no-session-persistence --output-format json 2>&1"
+        let stream = "'\(cli)' -p \"/usage\" --no-session-persistence --output-format stream-json --verbose 2>&1"
+        let json = "'\(cli)' -p \"/usage\" --no-session-persistence --output-format json 2>&1"
         let started = Date()
-        var result = await run(command + " --safe-mode", timeout: timeout)
+        var result = await run(stream + " --safe-mode", timeout: timeout)
         // `--safe-mode` arrived after `/usage` did, so an older copy needs a second
         // try without it before it is written off.
         if let output = result, output.status != 0, mentionsSafeMode(output.data) {
             Log.info("usage: \(cli) does not know --safe-mode, trying without it")
-            result = await run(command, timeout: timeout)
+            result = await run(stream, timeout: timeout)
+        }
+        // A copy too old for stream-json can still answer the plain JSON form.
+        if let output = result, resultEnvelope(in: output.data) == nil, output.status != 0,
+           !isSignedOut(output.data), mentionsOutputFormat(output.data) {
+            Log.info("usage: \(cli) refused stream-json, trying the JSON envelope")
+            var fallback = await run(json + " --safe-mode", timeout: timeout)
+            if let retry = fallback, retry.status != 0, mentionsSafeMode(retry.data) {
+                fallback = await run(json, timeout: timeout)
+            }
+            result = fallback
         }
 
         guard let result else {
@@ -177,7 +191,7 @@ enum ClaudeProbe {
             noteUsageCharge()
         }
 
-        if !isError, let reading = parseUsage(text) {
+        if !isError, let reading = parse(text: text, streamData: result.data, capturedAt: Date()) {
             return .reading(reading)
         }
         if isError {
@@ -259,6 +273,284 @@ enum ClaudeProbe {
         return ProviderReading(windows: windows, capturedAt: capturedAt, source: "Claude Code")
     }
 
+    // MARK: - Structured usage report and usage credits
+
+    private static let creditID = "usage_credits"
+
+    /// Reads `/usage`'s own result text, then layers on what the stream's
+    /// `usage_report` carries that the text leaves out: exact reset times and
+    /// the subscription's usage credits (the pay-as-you-go overage balance).
+    static func parse(text: String, streamData: Data?, capturedAt: Date = Date()) -> ProviderReading? {
+        let textWindows = parseUsage(text, capturedAt: capturedAt)?.windows ?? []
+        let structured = streamData.flatMap(usageReport).map { windows(fromUsageReport: $0, capturedAt: capturedAt) } ?? []
+        var windows = structured
+        let known = Set(windows.map(\.id))
+        for window in textWindows where !known.contains(window.id) {
+            windows.append(window)
+        }
+        if !windows.contains(where: { $0.id == creditID }),
+           let credits = parseCreditsText(text, capturedAt: capturedAt) {
+            windows.append(credits)
+        }
+        guard !windows.isEmpty else { return nil }
+        windows.sort { windowOrder($0.id) < windowOrder($1.id) }
+        return ProviderReading(windows: windows, capturedAt: capturedAt, source: "Claude Code")
+    }
+
+    private static func windowOrder(_ id: String) -> Int {
+        switch id {
+        case "five_hour": return 0
+        case "seven_day": return 1
+        case creditID: return 9
+        default: return 3
+        }
+    }
+
+    /// The assistant event Claude Code prints for `/usage` carries the report
+    /// the panel is drawn from. Older copies have only the result line, and no
+    /// report, which leaves the text parser in charge.
+    static func usageReport(in data: Data) -> [String: Any]? {
+        for line in data.split(separator: UInt8(ascii: "\n")) {
+            guard line.contains(UInt8(ascii: "{")), let root = jsonObject(Data(line)) else { continue }
+            if let report = root["usage_report"] as? [String: Any] { return report }
+            if let message = root["message"] as? [String: Any],
+               let report = message["usage_report"] as? [String: Any] { return report }
+        }
+        return nil
+    }
+
+    /// `usage_report.rate_limits` holds the plan's rows (`limits`, each with the
+    /// server's kind, percent and ISO reset) and `extra_usage`, the usage-credit
+    /// spend and cap for the billing period. Amounts in `extra_usage` are in
+    /// minor units (cents for USD), as Anthropic documents for SDKUsageReport.
+    static func windows(fromUsageReport report: [String: Any], capturedAt: Date = Date()) -> [UsageWindow] {
+        guard let rate = report["rate_limits"] as? [String: Any] else { return [] }
+        var windows: [UsageWindow] = []
+        var extraPercent: Double?
+        var extraResets: Date?
+
+        if let rows = rate["limits"] as? [[String: Any]] {
+            for row in rows {
+                guard let kind = row["kind"] as? String else { continue }
+                let used = number(row["percent"]).map { clamp01($0 / 100) }
+                let resets = timestamp(row["resets_at"])
+                switch kind {
+                case "session":
+                    guard let used, let limit = limit(named: "session") else { continue }
+                    windows.append(UsageWindow(id: limit.id, short: limit.short, label: limit.label, used: used, resetsAt: resets, period: limit.period))
+                case "weekly_all":
+                    guard let used, let limit = limit(named: "week (all models)") else { continue }
+                    windows.append(UsageWindow(id: limit.id, short: limit.short, label: limit.label, used: used, resetsAt: resets, period: limit.period))
+                case "weekly_scoped":
+                    guard let used else { continue }
+                    let scope = row["scope"] as? [String: Any]
+                    if let model = (scope?["model"] as? [String: Any])?["display_name"] as? String,
+                       let limit = limit(named: "week (\(model))") {
+                        windows.append(UsageWindow(id: limit.id, short: limit.short, label: limit.label, used: used, resetsAt: resets, period: limit.period))
+                    } else if let surface = (scope?["surface"] as? [String: Any])?["display_name"] as? String, !surface.isEmpty {
+                        let key = surface.lowercased().replacingOccurrences(of: " ", with: "_")
+                        windows.append(UsageWindow(id: "seven_day_\(key)", short: surface.lowercased(), label: "Week · \(surface)", used: used, resetsAt: resets, period: 7 * 86_400))
+                    }
+                case "extra", "overage":
+                    if let used {
+                        extraPercent = used
+                        extraResets = resets
+                    }
+                default:
+                    continue
+                }
+            }
+        }
+
+        if let credits = creditsWindow(
+            extra: rate["extra_usage"] as? [String: Any],
+            fallbackPercent: extraPercent,
+            fallbackResets: extraResets
+        ) {
+            windows.append(credits)
+        }
+        var seen = Set<String>()
+        return windows.filter { seen.insert($0.id).inserted }
+    }
+
+    private static func creditsWindow(extra: [String: Any]?, fallbackPercent: Double?, fallbackResets: Date?) -> UsageWindow? {
+        guard let extra else { return percentCreditsWindow(fallbackPercent, resets: fallbackResets) }
+        // Usage credits off is no row at all, matching Claude Code's own panel.
+        guard extra["is_enabled"] as? Bool ?? false else { return nil }
+
+        let rawCurrency = (extra["currency"] as? String)?.trimmingCharacters(in: .whitespaces) ?? ""
+        let currency = rawCurrency.isEmpty ? "USD" : rawCurrency.uppercased()
+        let usedCents = number(extra["used_credits"])
+        let limitCents = number(extra["monthly_limit"])
+        let utilization = number(extra["utilization"])
+        let resets = timestamp(extra["resets_at"]) ?? fallbackResets
+
+        if let limit = limitCents, limit > 0 {
+            let used: Double
+            if let usedCents {
+                used = clamp01(usedCents / limit)
+            } else if let utilization {
+                used = clamp01(utilization / 100)
+            } else {
+                return nil
+            }
+            let spent = (usedCents ?? used * limit) / 100
+            let cap = limit / 100
+            return UsageWindow(
+                id: creditID,
+                short: "credits",
+                label: "Usage credits",
+                used: used,
+                resetsAt: resets,
+                detail: "\(money(spent, currency: currency)) of \(money(cap, currency: currency)) spent",
+                spent: spent,
+                limit: cap,
+                currency: currency
+            )
+        }
+
+        if let usedCents {
+            let spent = usedCents / 100
+            return UsageWindow(
+                id: creditID,
+                short: "credits",
+                label: "Usage credits",
+                used: 0,
+                resetsAt: resets,
+                detail: "\(money(spent, currency: currency)) spent · no monthly limit",
+                spent: spent,
+                currency: currency,
+                uncapped: true
+            )
+        }
+        return UsageWindow(
+            id: creditID,
+            short: "credits",
+            label: "Usage credits",
+            used: 0,
+            resetsAt: resets,
+            detail: "On · no monthly limit",
+            currency: currency,
+            uncapped: true
+        )
+    }
+
+    private static func percentCreditsWindow(_ percent: Double?, resets: Date?) -> UsageWindow? {
+        guard let percent else { return nil }
+        return UsageWindow(
+            id: creditID,
+            short: "credits",
+            label: "Usage credits",
+            used: clamp01(percent),
+            resetsAt: resets,
+            period: nil
+        )
+    }
+
+    private static let dollarSpentLine = try? NSRegularExpression(
+        pattern: #"\$\s*([0-9][0-9,]*(?:\.[0-9]+)?)\s*/\s*\$\s*([0-9][0-9,]*(?:\.[0-9]+)?)\s*spent\b"#,
+        options: [.caseInsensitive]
+    )
+    private static let plainSpentLine = try? NSRegularExpression(
+        pattern: #"(?:extra usage|usage credits)\s*[:\-]?\s*\$?([0-9][0-9,]*(?:\.[0-9]+)?)\s*/\s*\$?([0-9][0-9,]*(?:\.[0-9]+)?)\s*([A-Za-z]{3})?\s*spent\b"#,
+        options: [.caseInsensitive]
+    )
+    private static let creditPercentLine = try? NSRegularExpression(
+        pattern: #"([0-9]+(?:\.[0-9]+)?)%\s*used\b"#,
+        options: [.caseInsensitive]
+    )
+
+    /// Reads the usage-credits row from `/usage` text on copies that print it
+    /// there: the panel's `Usage credits` header over `$12.05 / $50.00 spent`,
+    /// or a single line like `Extra usage: 12.05 / 50.00 USD spent`.
+    static func parseCreditsText(_ text: String, capturedAt: Date = Date()) -> UsageWindow? {
+        let lines = text.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }
+        if let header = lines.lastIndex(where: isCreditsHeader) {
+            var percent: Double?
+            var resets: Date?
+            for line in lines[header..<min(lines.endIndex, header + 7)] {
+                if let credits = spentCredits(in: line) { return credits }
+                if percent == nil, let groups = firstMatch(creditPercentLine, in: line), let value = Double(groups[1]) {
+                    percent = value
+                    resets = resetDate(in: line)
+                }
+            }
+            if let percent {
+                return UsageWindow(
+                    id: creditID,
+                    short: "credits",
+                    label: "Usage credits",
+                    used: clamp01(percent / 100),
+                    resetsAt: resets,
+                    period: nil
+                )
+            }
+        }
+        for line in lines {
+            if let credits = spentCredits(in: line) { return credits }
+            if line.lowercased().hasPrefix("usage credits"),
+               let groups = firstMatch(creditPercentLine, in: line),
+               let percent = Double(groups[1]) {
+                return UsageWindow(
+                    id: creditID,
+                    short: "credits",
+                    label: "Usage credits",
+                    used: clamp01(percent / 100),
+                    resetsAt: resetDate(in: line),
+                    period: nil
+                )
+            }
+        }
+        return nil
+    }
+
+    private static func isCreditsHeader(_ line: String) -> Bool {
+        let key = String(line.lowercased().unicodeScalars.filter(CharacterSet.alphanumerics.contains))
+        return key.hasPrefix("usagecredits") && key.count <= 60
+    }
+
+    private static func spentCredits(in line: String) -> UsageWindow? {
+        var groups: [String]?
+        var currency = "USD"
+        if let match = firstMatch(dollarSpentLine, in: line) {
+            groups = match
+        } else if let match = firstMatch(plainSpentLine, in: line) {
+            groups = match
+            if match[3].count == 3 { currency = match[3].uppercased() }
+        }
+        guard let groups,
+              let spent = number(groups[1].replacingOccurrences(of: ",", with: "")),
+              let limit = number(groups[2].replacingOccurrences(of: ",", with: "")),
+              limit > 0 else { return nil }
+        let used = clamp01(spent / limit)
+        return UsageWindow(
+            id: creditID,
+            short: "credits",
+            label: "Usage credits",
+            used: used,
+            resetsAt: resetDate(in: line),
+            detail: "\(money(spent, currency: currency)) of \(money(limit, currency: currency)) spent",
+            spent: spent,
+            limit: limit,
+            currency: currency
+        )
+    }
+
+    private static func firstMatch(_ regex: NSRegularExpression?, in text: String) -> [String]? {
+        guard let regex else { return nil }
+        let range = NSRange(text.startIndex..<text.endIndex, in: text)
+        guard let match = regex.firstMatch(in: text, options: [], range: range) else { return nil }
+        var groups: [String] = []
+        for index in 0..<match.numberOfRanges {
+            if let range = Range(match.range(at: index), in: text) {
+                groups.append(String(text[range]))
+            } else {
+                groups.append("")
+            }
+        }
+        return groups
+    }
+
     private static func usageLine(_ line: String) -> (name: String, used: Double)? {
         guard line.hasPrefix("Current"), let colon = line.firstIndex(of: ":") else { return nil }
         let name = String(line[line.startIndex..<colon])
@@ -294,7 +586,7 @@ enum ClaudeProbe {
     /// Reset times arrive as `resets Oct 13 at 12:09am (Australia/Sydney)`, and
     /// sometimes as a bare `resets 7pm` or `resets Oct 14 at 5pm`.
     static func resetDate(in line: String, now: Date = Date()) -> Date? {
-        guard var text = tail(after: "resets ", in: line) else { return nil }
+        guard var text = tail(after: "resets ", in: line, options: .caseInsensitive) else { return nil }
         if let dot = text.range(of: " · ") {
             text = String(text[..<dot.lowerBound])
         }
@@ -377,8 +669,8 @@ enum ClaudeProbe {
         return nil
     }
 
-    private static func tail(after marker: String, in line: String) -> String? {
-        guard let range = line.range(of: marker) else { return nil }
+    private static func tail(after marker: String, in line: String, options: String.CompareOptions = []) -> String? {
+        guard let range = line.range(of: marker, options: options) else { return nil }
         return String(line[range.upperBound...]).trimmingCharacters(in: .whitespaces)
     }
 
@@ -394,6 +686,12 @@ enum ClaudeProbe {
     private static func mentionsSafeMode(_ data: Data) -> Bool {
         let text = String(decoding: data, as: UTF8.self).lowercased()
         return text.contains("safe-mode") || text.contains("unknown option") || text.contains("unknown argument")
+    }
+
+    private static func mentionsOutputFormat(_ data: Data) -> Bool {
+        let text = String(decoding: data, as: UTF8.self).lowercased()
+        return text.contains("stream-json") || text.contains("output-format") || text.contains("--verbose")
+            || text.contains("unknown option") || text.contains("invalid values")
     }
 
     /// stderr goes into the same stream, so a failed run explains itself.

@@ -42,3 +42,8 @@ func clamp01(_ value: Double) -> Double {
 func dollars(_ value: Double) -> String {
     String(format: "$%.2f", value)
 }
+
+func money(_ value: Double, currency: String?) -> String {
+    let code = ((currency ?? "").isEmpty ? "USD" : currency!).uppercased()
+    return code == "USD" ? dollars(value) : String(format: "%.2f %@", value, code)
+}

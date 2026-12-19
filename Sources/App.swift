@@ -5,6 +5,21 @@ import SwiftUI
 @MainActor
 enum Meter {
     static func main() {
+        // The `mersu-meter` wrapper the Settings window installs runs this same
+        // binary with `--cli`, so the command shares the app's Keychain access
+        // and stays in step with it.
+        if let index = CommandLine.arguments.firstIndex(of: "--cli") {
+            let arguments = Array(CommandLine.arguments[(index + 1)...])
+            let box = ExitCode()
+            let done = DispatchSemaphore(value: 0)
+            Task.detached {
+                box.value = await CommandLineTool.run(arguments)
+                done.signal()
+            }
+            done.wait()
+            exit(box.value)
+        }
+
         if CommandLine.arguments.contains("--statusline") {
             StatuslineTap.run()
             exit(0)
@@ -27,6 +42,10 @@ enum Meter {
         app.setActivationPolicy(.accessory)
         app.run()
     }
+}
+
+private final class ExitCode: @unchecked Sendable {
+    var value: Int32 = 0
 }
 
 @MainActor
