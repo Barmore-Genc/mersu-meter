@@ -166,7 +166,7 @@ struct TokenProvider: UsageProvider {
     static func synthetic(_ root: [String: Any]) throws -> ProviderReading {
         let data = root["data"] as? [String: Any] ?? root
         // The API still calls this bucket planWeeklyLimit, but it is Synthetic's
-        // single usage allowance and drops 2 points every 5 hours.
+        // single usage allowance and drops 2 points every 202 minutes.
         let bucket = data["planWeeklyLimit"] as? [String: Any] ?? data["weeklyTokenLimit"] as? [String: Any]
         guard let bucket, let used = percentUsed(bucket) else {
             throw unexpected("Synthetic", Array(data.keys))

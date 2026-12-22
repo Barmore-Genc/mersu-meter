@@ -60,8 +60,9 @@ enum Pace: Equatable, Sendable {
 }
 
 enum SyntheticQuota {
-    /// Synthetic returns 2 percentage points every 5 hours.
-    static let regenInterval: TimeInterval = 5 * 3600
+    /// Synthetic returns 2 percentage points every 202 minutes, regenerating
+    /// the full allowance over a week.
+    static let regenInterval: TimeInterval = 202 * 60
 
     static func defaultTarget(used: Double) -> Int {
         if used > 0.60 { return 50 }
