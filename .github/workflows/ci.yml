@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build:
+    name: Build
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Show toolchain
+        run: |
+          swift --version
+          xcodebuild -version
+
+      - name: Validate scripts
+        run: |
+          for script in scripts/*.sh; do
+            bash -n "$script"
+          done
+
+      - name: Build app bundle (development mode, ad-hoc signed on CI)
+        run: ./scripts/build.sh
+
+      - name: Verify bundle signature
+        run: codesign --verify --deep --strict --verbose=2 "build/Mersu Meter.app"

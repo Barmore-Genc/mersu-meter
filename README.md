@@ -74,7 +74,7 @@ For each window, Meter assumes the average rate since the window opened holds. I
 open "build/Mersu Meter.app"
 ```
 
-The bundle is ad-hoc signed, which is enough for login items and Keychain items on this machine.
+The bundle is ad-hoc signed, which is enough for login items and Keychain items on this machine. GitHub Actions builds the same way and verifies the bundle signature on every push to `main` and pull request (`.github/workflows/ci.yml`).
 
 The app icon is `Resources/AppIcon.icns`, which `build.sh` copies into the bundle under the name `Info.plist` gives in `CFBundleIconFile`. It is drawn from `Resources/MersuMeter.svg`; `scripts/make-icon.sh` regenerates the icns from that SVG with `rsvg-convert` and ImageMagick, which only that script needs.
 
@@ -115,12 +115,35 @@ Exit status is `0` when every requested provider answered, `1` when at least one
 
 `Info.plist` names the feed, `https://github.com/Barmore-Genc/mersu-meter/releases/latest/download/appcast.xml`, and the public half of an EdDSA key. Sparkle checks the feed once a day, and Settings has a **Check for Updates** button at the bottom for a check you asked for. Either way the app offers the update in a dialog and waits: nothing installs on its own.
 
-`scripts/release.sh` signs the app and everything Sparkle nests inside it, notarizes, builds the DMG, staples it, and then writes `dist/appcast.xml` from that DMG, signed with the private key. The appcast is an asset of the release alongside the DMG, which is what makes `releases/latest/download/appcast.xml` point at the newest one. The last line of the script prints the `gh release create` command that publishes both.
+Releases are built by the **Release** workflow (`.github/workflows/release.yml`) on GitHub Actions. Pushing a tag `vX.Y.Z` that matches `CFBundleShortVersionString` in `Resources/Info.plist` starts it, and a manual run can do a dry run that builds, signs and notarizes without publishing. The workflow creates a draft release, builds the app, signs everything Sparkle nests inside it with the Developer ID Application certificate, notarizes and staples the app and DMG, writes `dist/appcast.xml` signed with the Sparkle EdDSA key, uploads the DMG and appcast to the draft, attests build provenance, and then publishes the draft. The appcast is an asset of the release alongside the DMG, which is what makes `releases/latest/download/appcast.xml` point at the newest one.
 
-The private key lives in your login Keychain under the account `dev.bgenc.mersu.meter`, and every tool call names it. Back it up with
+The workflow runs in the GitHub `release` environment; none of its secrets are repository-wide. Set these in the environment (`gh secret set NAME --env release`):
+
+| Secret | What it is |
+| --- | --- |
+| `CODESIGN_CERTIFICATE_BASE64` | Base64 of the Developer ID Application certificate and private key exported as a `.p12` |
+| `CODESIGN_CERTIFICATE_PASSWORD` | Password for that `.p12` |
+| `SPARKLE_PRIVATE_KEY_BASE64` | Base64 of the EdDSA private key exported with `generate_keys -x` below |
+| `NOTARIZE_API_KEY_BASE64` + `NOTARIZE_API_KEY_ID` (+ optional `NOTARIZE_API_KEY_ISSUER`) | App Store Connect API key `.p8` and its key ID / issuer ID |
+| `APPLE_ID` + `APP_SPECIFIC_PASSWORD` | Alternative notarization credentials when no API key is set |
+
+The team ID `63QQLP356Q` is in the workflow. To publish, bump `CFBundleShortVersionString` and `CFBundleVersion` in `Resources/Info.plist`, commit, and push a matching tag:
+
+```bash
+git tag v1.2.0 && git push origin v1.2.0
+```
+
+To check a downloaded release's provenance:
+
+```bash
+gh attestation verify "Mersu-Meter-1.2.0.dmg" --repo Barmore-Genc/mersu-meter
+```
+
+`scripts/release.sh` can still build and notarize locally using the `mersu-notary` keychain profile in your login Keychain (pass `--publish` to upload a draft). The appcast is still signed with the same Sparkle key, which lives in your login Keychain under the account `dev.bgenc.mersu.meter`. Back it up and upload it to the release environment with
 
 ```bash
 ./Vendor/bin/generate_keys --account dev.bgenc.mersu.meter -x /tmp/key.txt
+base64 < /tmp/key.txt | gh secret set SPARKLE_PRIVATE_KEY_BASE64 --env release
 cat /tmp/key.txt | pbcopy && rm /tmp/key.txt
 ```
 
