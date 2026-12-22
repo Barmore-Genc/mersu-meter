@@ -55,6 +55,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var panelContent: () -> AnyView = { AnyView(EmptyView()) }
     private let settingsWindow = SettingsWindowController()
     private let logsWindow = LogsWindowController()
+    private let syntheticETAWindow = SyntheticETAWindowController()
     private var statusItem: NSStatusItem!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -152,6 +153,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(withTitle: "Settings…", action: #selector(settingsFromMenu), keyEquivalent: ",").target = self
         menu.addItem(withTitle: "Logs…", action: #selector(logsFromMenu), keyEquivalent: "l").target = self
         menu.addItem(withTitle: "Refresh", action: #selector(refreshFromMenu), keyEquivalent: "r").target = self
+        if store.hasToken("synthetic") {
+            menu.addItem(.separator())
+            menu.addItem(withTitle: "Get ETA for Synthetic", action: #selector(syntheticETAFromMenu), keyEquivalent: "").target = self
+        }
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Mersu Meter", action: #selector(quit), keyEquivalent: "q").target = self
 
@@ -163,6 +168,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func settingsFromMenu() { openSettings() }
     @objc private func logsFromMenu() { openLogs() }
     @objc private func refreshFromMenu() { store.refresh(.refreshButton) }
+    @objc private func syntheticETAFromMenu() {
+        panel.close()
+        store.refresh(.syntheticETA)
+        syntheticETAWindow.show(store: store)
+    }
     @objc private func quit() { NSApp.terminate(nil) }
 }
 
@@ -183,6 +193,27 @@ final class SettingsWindowController {
         window?.center()
         window?.makeKeyAndOrderFront(nil)
         window?.makeFirstResponder(nil)
+    }
+}
+
+@MainActor
+final class SyntheticETAWindowController {
+    private var window: NSWindow?
+
+    func show(store: Store) {
+        let hosting = NSHostingController(rootView: SyntheticETAView(store: store))
+        if let window {
+            window.contentViewController = hosting
+        } else {
+            let created = NSWindow(contentViewController: hosting)
+            created.title = "Synthetic ETA"
+            created.styleMask = [.titled, .closable]
+            created.isReleasedWhenClosed = false
+            window = created
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        window?.center()
+        window?.makeKeyAndOrderFront(nil)
     }
 }
 

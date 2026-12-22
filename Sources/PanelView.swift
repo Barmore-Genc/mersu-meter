@@ -144,13 +144,8 @@ private struct WindowRow: View {
     private var caption: String? {
         var parts: [String] = []
         if let detail = window.detail { parts.append(detail) }
-        if let regen = window.regenAmount, let date = window.resetsAt {
-            let amount = percentText(regen)
-            if date.timeIntervalSinceNow <= 0 {
-                parts.append("Regens \(amount) now")
-            } else {
-                parts.append("Regens \(amount) in \(timeUntilText(date))")
-            }
+        if let drop = dropText(for: window) {
+            parts.append(drop)
         } else if let date = window.resetsAt {
             parts.append(resetText(date))
         }
@@ -158,10 +153,11 @@ private struct WindowRow: View {
     }
 }
 
-private struct UsageBar: View {
+struct UsageBar: View {
     let used: Double
     let needsAttention: Bool
     let warning: Color
+    var height: CGFloat = 5
 
     var body: some View {
         GeometryReader { geometry in
@@ -173,6 +169,6 @@ private struct UsageBar: View {
                     .frame(width: max(2, geometry.size.width * min(max(used, 0), 1)))
             }
         }
-        .frame(height: 5)
+        .frame(height: height)
     }
 }

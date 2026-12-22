@@ -110,6 +110,27 @@ func timeUntilText(_ date: Date) -> String {
     return formatter.string(from: date)
 }
 
+/// A duration in whole hours and minutes, without switching to a date for
+/// estimates that span several days.
+func durationText(_ interval: TimeInterval) -> String {
+    let totalMinutes = max(0, Int(ceil(interval / 60)))
+    return "\(totalMinutes / 60)h \(totalMinutes % 60)m"
+}
+
+/// The dropping caption a regenerating window shares between the panel and CLI.
+func dropText(for window: UsageWindow, now: Date = Date()) -> String? {
+    guard let regen = window.regenAmount, let date = window.resetsAt else { return nil }
+    let amount = percentText(regen)
+    var text = date <= now
+        ? "Drops \(amount) now"
+        : "Drops \(amount) in \(durationText(date.timeIntervalSince(now)))"
+    let target = SyntheticQuota.defaultTarget(used: window.used)
+    if let eta = window.secondsToReach(targetPercent: target, now: now) {
+        text += " · about \(durationText(eta)) to \(target)%"
+    }
+    return text
+}
+
 func modificationDate(_ url: URL) -> Date? {
     (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
 }

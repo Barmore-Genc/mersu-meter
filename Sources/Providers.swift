@@ -165,31 +165,22 @@ struct TokenProvider: UsageProvider {
 
     static func synthetic(_ root: [String: Any]) throws -> ProviderReading {
         let data = root["data"] as? [String: Any] ?? root
-        var windows: [UsageWindow] = []
-
-        func add(_ key: String, _ short: String, _ label: String, _ bucket: [String: Any]?, period: TimeInterval) {
-            guard let bucket, let used = percentUsed(bucket) else { return }
-            windows.append(UsageWindow(
-                id: key,
-                short: short,
-                label: label,
-                used: used,
-                resetsAt: timestamp(bucket["nextRegenAt"] ?? bucket["resetsAt"] ?? bucket["renewsAt"]),
-                // Synthetic hands back a few percent at a time instead of starting
-                // the week over, and says how much with the time it comes back.
-                regenAmount: number(bucket["nextRegenPercent"]).map { clamp01($0 / 100) },
-                period: period
-            ))
+        // The API still calls this bucket planWeeklyLimit, but it is Synthetic's
+        // single usage allowance and drops 2 points every 5 hours.
+        let bucket = data["planWeeklyLimit"] as? [String: Any] ?? data["weeklyTokenLimit"] as? [String: Any]
+        guard let bucket, let used = percentUsed(bucket) else {
+            throw unexpected("Synthetic", Array(data.keys))
         }
-
-        add("five_hour", "5h", "Session", data["rollingFiveHourLimit"] as? [String: Any], period: 5 * 3600)
-        add("week", "wk", "Week", data["planWeeklyLimit"] as? [String: Any] ?? data["weeklyTokenLimit"] as? [String: Any], period: 7 * 86_400)
-        if let search = data["search"] as? [String: Any] {
-            add("search", "search", "Search (hourly)", search["hourly"] as? [String: Any], period: 3600)
-        }
-
-        guard !windows.isEmpty else { throw unexpected("Synthetic", Array(data.keys)) }
-        return ProviderReading(windows: windows, capturedAt: Date(), source: "Synthetic")
+        let window = UsageWindow(
+            id: "usage",
+            short: "usage",
+            label: "Usage",
+            used: used,
+            resetsAt: timestamp(bucket["nextRegenAt"]),
+            regenAmount: number(bucket["nextRegenPercent"]).map { clamp01($0 / 100) },
+            regenInterval: SyntheticQuota.regenInterval
+        )
+        return ProviderReading(windows: [window], capturedAt: Date(), source: "Synthetic")
     }
 
     static func openCode(_ root: [String: Any]) throws -> ProviderReading {

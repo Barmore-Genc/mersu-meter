@@ -10,6 +10,9 @@ struct UsageWindow: Identifiable, Sendable, Codable {
     /// Share of the allowance that comes back at `resetsAt`, for a provider that
     /// regenerates in steps instead of emptying and starting over.
     var regenAmount: Double? = nil
+    /// Time between regeneration steps. Only known for providers whose refill
+    /// schedule is fixed.
+    var regenInterval: TimeInterval? = nil
     /// Length of the window, needed to tell how far through it we are.
     var period: TimeInterval? = nil
     /// Amounts worth showing instead of a percentage, like "$25.50 of $100.00".
@@ -54,6 +57,34 @@ enum Pace: Equatable, Sendable {
     case unknown
     case lasting
     case runningOut(TimeInterval)
+}
+
+enum SyntheticQuota {
+    /// Synthetic returns 2 percentage points every 5 hours.
+    static let regenInterval: TimeInterval = 5 * 3600
+
+    static func defaultTarget(used: Double) -> Int {
+        if used > 0.60 { return 50 }
+        if used > 0.40 { return 25 }
+        return 0
+    }
+}
+
+extension UsageWindow {
+    /// Time until enough regeneration steps have landed to bring usage to
+    /// `targetPercent` or below. Nil when the target is already reached or the
+    /// regeneration schedule is unknown.
+    func secondsToReach(targetPercent: Int, now: Date = Date()) -> TimeInterval? {
+        guard let regenAmount, regenAmount > 0,
+              let regenInterval, regenInterval > 0,
+              let resetsAt else { return nil }
+        let needed = used * 100 - Double(targetPercent)
+        guard needed > 0.000_001 else { return nil }
+        let drop = regenAmount * 100
+        let steps = max(1, Int(ceil(needed / drop - 0.000_001)))
+        let firstWait = max(0, resetsAt.timeIntervalSince(now))
+        return firstWait + TimeInterval(steps - 1) * regenInterval
+    }
 }
 
 extension UsageWindow {

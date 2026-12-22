@@ -26,6 +26,7 @@ enum RefreshTrigger: Equatable {
     case refreshButton
     case signedIn
     case woke
+    case syntheticETA
     case scheduled(battery: Bool, active: Bool)
 
     var isAsked: Bool {
@@ -43,6 +44,7 @@ enum RefreshTrigger: Equatable {
         case .refreshButton: return "refresh button"
         case .signedIn: return "after sign in"
         case .woke: return "back at the Mac"
+        case .syntheticETA: return "Synthetic ETA"
         case let .scheduled(battery, active):
             let charge = battery ? "battery, " : ""
             return "scheduled (\(charge)\(active ? "active" : "idle"))"

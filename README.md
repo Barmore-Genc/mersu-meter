@@ -15,7 +15,7 @@ Built for macOS 14 and later. Single Swift target, no dependencies.
 
 Any other provider can be added with a shell command that prints JSON, see [Custom providers](#custom-providers).
 
-Synthetic never resets its weekly allowance. It hands back a couple of percent at a time, and says how much and when in `nextRegenPercent` and `nextRegenAt`. Meter shows that as `Regens 2% in 3h 9m` instead of a reset, and leaves out the pace warning for it, since the average rate of a refilling window does not predict running out the way a reset does.
+Synthetic's allowance regenerates rather than resetting: it drops 2 percentage points every 5 hours, and the API reports current usage along with the next regeneration in `nextRegenPercent` and `nextRegenAt`. Meter shows that as `Drops 2% in 3h 9m · about 91h 22m to 50%` and leaves out the pace warning, since the average rate of a refilling window does not predict running out the way a reset does. The target is 50% above 60% usage, 25% above 40%, and 0% otherwise; at 0% usage the ETA is omitted. The estimate counts whole 2-point drops and assumes no further usage. Right-click the menu bar item and choose **Get ETA for Synthetic** (shown when a Synthetic key is saved) to open a window with the current usage bar and a target slider.
 
 ### Claude
 

@@ -281,13 +281,8 @@ enum CommandLineTool {
                 parts.append("\(money(remaining, currency: window.currency)) left")
             }
         }
-        if let regen = window.regenAmount, let date = window.resetsAt {
-            let amount = percentText(regen)
-            if date.timeIntervalSinceNow <= 0 {
-                parts.append("regens \(amount) now")
-            } else {
-                parts.append("regens \(amount) in \(timeUntilText(date))")
-            }
+        if let drop = dropText(for: window) {
+            parts.append(drop.prefix(1).lowercased() + String(drop.dropFirst()))
         } else if let date = window.resetsAt {
             parts.append(resetText(date))
         }
