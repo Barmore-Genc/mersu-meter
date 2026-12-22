@@ -281,10 +281,12 @@ enum ClaudeProbe {
     /// `usage_report` carries that the text leaves out: exact reset times and
     /// the subscription's usage credits (the pay-as-you-go overage balance).
     static func parse(text: String, streamData: Data?, capturedAt: Date = Date()) -> ProviderReading? {
-        let textWindows = parseUsage(text, capturedAt: capturedAt)?.windows ?? []
-        let structured = streamData.flatMap(usageReport).map { windows(fromUsageReport: $0, capturedAt: capturedAt) } ?? []
-        var windows = structured
-        let known = Set(windows.map(\.id))
+        let textWindows: [UsageWindow] = parseUsage(text, capturedAt: capturedAt)?.windows ?? []
+        var windows: [UsageWindow] = []
+        if let streamData, let report = usageReport(in: streamData) {
+            windows = Self.windows(fromUsageReport: report, capturedAt: capturedAt)
+        }
+        let known = Set(windows.map { $0.id })
         for window in textWindows where !known.contains(window.id) {
             windows.append(window)
         }
