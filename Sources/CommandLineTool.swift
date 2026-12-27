@@ -7,15 +7,27 @@ import Foundation
 enum CommandLineTool {
     private enum Command {
         case read
+        case rate
         case list
         case help
         case version
     }
 
+    private enum Format {
+        case text
+        case json
+        case csv
+    }
+
     private struct Options {
         var command: Command = .read
-        var json = false
+        var format: Format = .text
         var selectors: [String] = []
+        var windows: [String] = []
+        var lookback: TimeInterval = 3600
+        var days: Double = 7
+        /// Whether --window, --lookback or --days was given. Only rate takes them.
+        var pacing = false
     }
 
     private enum UsageError: LocalizedError {
@@ -50,6 +62,8 @@ enum CommandLineTool {
             code = list(options)
         case .read:
             code = await read(options)
+        case .rate:
+            code = await rate(options)
         }
         Log.flush()
         return code
@@ -64,8 +78,8 @@ enum CommandLineTool {
             let argument = arguments[index]
             index += 1
 
-            if argument.hasPrefix("--format=") {
-                try setFormat(String(argument.dropFirst("--format=".count)), in: &options)
+            if let (flag, value) = split(argument), ["--format", "--window", "--lookback", "--days"].contains(flag) {
+                try apply(flag, value, to: &options)
                 continue
             }
 
@@ -75,15 +89,21 @@ enum CommandLineTool {
             case "-V", "--version", "version":
                 options.command = .version
             case "--json":
-                options.json = true
+                options.format = .json
+            case "--csv":
+                options.format = .csv
             case "--format":
-                guard index < arguments.count else {
-                    throw UsageError.message("--format needs a value: text or json.")
-                }
-                try setFormat(arguments[index], in: &options)
-                index += 1
+                try apply("--format", try next(arguments, &index, "--format needs a value: text, json or csv."), to: &options)
+            case "--window":
+                try apply("--window", try next(arguments, &index, "--window needs a window name."), to: &options)
+            case "--lookback":
+                try apply("--lookback", try next(arguments, &index, "--lookback needs a duration, like 30m or 1h."), to: &options)
+            case "--days":
+                try apply("--days", try next(arguments, &index, "--days needs a number of days."), to: &options)
             case "list", "providers":
                 if options.command == .read { options.command = .list }
+            case "rate", "history":
+                if options.command == .read { options.command = .rate }
             case "all":
                 options.selectors.removeAll()
             default:
@@ -96,15 +116,88 @@ enum CommandLineTool {
         if options.command == .list && !options.selectors.isEmpty {
             throw UsageError.message("list takes no provider names.")
         }
+        if options.command == .help || options.command == .version {
+            return options
+        }
+        if options.pacing && options.command != .rate {
+            throw UsageError.message("--window, --lookback and --days are for rate.")
+        }
+        if options.format == .csv && options.command != .rate {
+            throw UsageError.message("--csv is for rate. Use --json or --format text here.")
+        }
         return options
+    }
+
+    private static func split(_ argument: String) -> (String, String)? {
+        guard argument.hasPrefix("--"), let equals = argument.firstIndex(of: "=") else { return nil }
+        return (String(argument[..<equals]), String(argument[argument.index(after: equals)...]))
+    }
+
+    private static func next(_ arguments: [String], _ index: inout Int, _ complaint: String) throws -> String {
+        guard index < arguments.count else { throw UsageError.message(complaint) }
+        defer { index += 1 }
+        return arguments[index]
+    }
+
+    private static func apply(_ flag: String, _ value: String, to options: inout Options) throws {
+        switch flag {
+        case "--format":
+            try setFormat(value, in: &options)
+        case "--window":
+            options.windows.append(value)
+            options.pacing = true
+        case "--lookback":
+            options.lookback = try duration(value, flag: flag)
+            options.pacing = true
+        case "--days":
+            guard let days = Double(value), days > 0, days <= 14 else {
+                throw UsageError.message("--days takes a number of days, up to the two weeks Meter keeps, like 7 or 0.5.")
+            }
+            options.days = days
+            options.pacing = true
+        default:
+            break
+        }
     }
 
     private static func setFormat(_ raw: String, in options: inout Options) throws {
         switch raw.lowercased() {
-        case "json": options.json = true
-        case "text", "human": options.json = false
-        default: throw UsageError.message("Unknown format '\(raw)'. Use text or json.")
+        case "json": options.format = .json
+        case "text", "human": options.format = .text
+        case "csv": options.format = .csv
+        default: throw UsageError.message("Unknown format '\(raw)'. Use text, json or csv.")
         }
+    }
+
+    private static func duration(_ raw: String, flag: String) throws -> TimeInterval {
+        let complaint = "\(flag) takes a duration like 30m, 1h or 7d."
+        var total: TimeInterval = 0
+        var digits = ""
+        var units = 0
+        for character in raw.lowercased() {
+            if character.isNumber || character == "." {
+                digits.append(character)
+                continue
+            }
+            guard let value = Double(digits) else { throw UsageError.message(complaint) }
+            let unit: TimeInterval
+            switch character {
+            case "s": unit = 1
+            case "m": unit = 60
+            case "h": unit = 3600
+            case "d": unit = 86_400
+            default: throw UsageError.message(complaint)
+            }
+            total += value * unit
+            digits = ""
+            units += 1
+        }
+        if let value = Double(digits), !digits.isEmpty {
+            total += value
+            units += 1
+        }
+        guard units > 0, total > 0 else { throw UsageError.message(complaint) }
+        return total
     }
 
     // MARK: - Configuration
@@ -181,11 +274,26 @@ enum CommandLineTool {
         return selected
     }
 
+    /// A window is named the way the JSON names it, or by the short name the
+    /// menu bar uses, so `seven_day` and `wk` reach the same window.
+    private static func windowMatches(id: String, short: String, _ selectors: [String]) -> Bool {
+        guard !selectors.isEmpty else { return true }
+        let names = [id, short].map(normalized)
+        return selectors.contains { selector in
+            let query = normalized(selector)
+            return !query.isEmpty && names.contains(query)
+        }
+    }
+
+    private static func quoted(_ names: [String]) -> String {
+        names.map { "'\($0)'" }.joined(separator: ", ")
+    }
+
     // MARK: - Commands
 
     private static func list(_ options: Options) -> Int32 {
         let entries = configuredEntries()
-        if options.json {
+        if options.format == .json {
             let rows: [[String: Any]] = entries.map { entry in
                 [
                     "id": providerID(entry),
@@ -222,6 +330,19 @@ enum CommandLineTool {
         Log.info("cli: reading \(providers.map(\.id).joined(separator: ", "))")
         Log.refreshSecrets()
 
+        let loaded = await loadAll(providers)
+        let failed = loaded.contains { $0.error != nil }
+
+        if options.format == .json {
+            printJSON(jsonRoot(loaded))
+        } else {
+            print(loaded.map(humanBlock).joined(separator: "\n\n"))
+        }
+        Log.info("cli: done in \(seconds(since: started)), \(failed ? "with errors" : "ok")")
+        return failed ? 1 : 0
+    }
+
+    private static func loadAll(_ providers: [UsageProvider]) async -> [ProviderState] {
         var states = [ProviderState?](repeating: nil, count: providers.count)
         await withTaskGroup(of: (Int, ProviderState).self) { group in
             for (index, provider) in providers.enumerated() {
@@ -233,26 +354,95 @@ enum CommandLineTool {
                 states[index] = state
             }
         }
-        let loaded = states.compactMap { $0 }
-        let failed = loaded.contains { $0.error != nil }
+        return states.compactMap { $0 }
+    }
 
-        if options.json {
-            printJSON(jsonRoot(loaded))
-        } else {
-            print(loaded.map(humanBlock).joined(separator: "\n\n"))
+    // MARK: - Rate
+
+    private static func rate(_ options: Options) async -> Int32 {
+        let providers: [UsageProvider]
+        do {
+            providers = try resolve(options.selectors)
+        } catch {
+            fail(error.localizedDescription)
+            return 2
         }
-        Log.info("cli: done in \(seconds(since: started)), \(failed ? "with errors" : "ok")")
+        if options.format == .csv {
+            return samplesCSV(options, providers: providers)
+        }
+
+        let started = Date()
+        Log.info("cli: rate for \(providers.map(\.id).joined(separator: ", "))")
+        // No `Log.refreshSecrets()` here: the providers read the keys they need,
+        // and a tool may ask for its rate in a loop, so the sweep over every
+        // provider's Keychain item is not worth the wait.
+
+        let loaded = await loadAll(providers)
+        let failed = loaded.contains { $0.error != nil }
+        // After the read, so the sample it just recorded is part of the measurement.
+        let now = Date()
+        let history = History.samples(since: now.addingTimeInterval(-options.days * 86_400))
+
+        var states: [ProviderState] = []
+        var matched = false
+        for var state in loaded {
+            state.windows = state.windows.filter { windowMatches(id: $0.id, short: $0.short, options.windows) }
+            if !state.windows.isEmpty { matched = true }
+            if !options.windows.isEmpty, state.windows.isEmpty, state.error == nil { continue }
+            states.append(state)
+        }
+        if !options.windows.isEmpty, !matched, loaded.contains(where: { $0.error == nil }) {
+            let names = loaded.flatMap { $0.windows.map { "\($0.id) (\($0.short))" } }
+            fail("Unknown window \(quoted(options.windows)). Available: \(names.joined(separator: ", ")).")
+            return 2
+        }
+
+        if options.format == .json {
+            printJSON(rateRootJSON(states, history: history, options: options, now: now))
+        } else {
+            let blocks = states.map { rateBlock($0, history: history, options: options, now: now) }
+            print(blocks.joined(separator: "\n\n"))
+        }
+        Log.info("cli: rate done in \(seconds(since: started)), \(failed ? "with errors" : "ok")")
         return failed ? 1 : 0
+    }
+
+    /// The recorded samples as CSV, oldest first. Nothing is read from a provider
+    /// here, so this is the one command that works with no network, no Claude
+    /// Code and no waiting.
+    private static func samplesCSV(_ options: Options, providers: [UsageProvider]) -> Int32 {
+        let now = Date()
+        let ids = Set(providers.map(\.id))
+        // A window with no cap has no percentage to log, only a spend.
+        let recorded = History.samples(since: now.addingTimeInterval(-options.days * 86_400))
+            .filter { ids.contains($0.provider) && !$0.uncapped }
+        if !options.windows.isEmpty, !recorded.isEmpty,
+           !recorded.contains(where: { windowMatches(id: $0.window, short: $0.short, options.windows) }) {
+            let names = Array(Set(recorded.map { "\($0.window) (\($0.short))" })).sorted()
+            fail("Unknown window \(quoted(options.windows)) in the history. Recorded: \(names.joined(separator: ", ")).")
+            return 2
+        }
+
+        let rows = recorded.filter { windowMatches(id: $0.window, short: $0.short, options.windows) }
+        let windows = Set(rows.map { "\($0.provider)\u{1F}\($0.window)" })
+        let detailed = windows.count > 1
+        var lines = [detailed ? "date,provider,window,usage" : "date,usage"]
+        for row in rows {
+            let date = isoText(row.at)
+            let usage = decimalText(row.used * 100)
+            lines.append(detailed
+                ? "\(date),\(csvField(row.provider)),\(csvField(row.window)),\(usage)"
+                : "\(date),\(usage)")
+        }
+        print(lines.joined(separator: "\n"))
+        return 0
     }
 
     // MARK: - Text output
 
     private static func humanBlock(_ state: ProviderState) -> String {
         var lines: [String] = []
-        var header = "\(state.name) (\(state.id))"
-        if let source = state.source { header += " — \(source)" }
-        if let captured = state.capturedAt { header += " · updated \(ageText(captured))" }
-        lines.append(header)
+        lines.append(header(state))
 
         if let error = state.error {
             lines.append("  Error: \(error)")
@@ -266,6 +456,13 @@ enum CommandLineTool {
             lines.append("  \(window.label) (\(window.short)): \(humanWindow(window))")
         }
         return lines.joined(separator: "\n")
+    }
+
+    private static func header(_ state: ProviderState) -> String {
+        var header = "\(state.name) (\(state.id))"
+        if let source = state.source { header += " — \(source)" }
+        if let captured = state.capturedAt { header += " · updated \(ageText(captured))" }
+        return header
     }
 
     private static func humanWindow(_ window: UsageWindow) -> String {
@@ -290,6 +487,68 @@ enum CommandLineTool {
         return parts.joined(separator: " · ")
     }
 
+    private static func rateBlock(
+        _ state: ProviderState,
+        history: [UsageSample],
+        options: Options,
+        now: Date
+    ) -> String {
+        var lines: [String] = [header(state)]
+        if let error = state.error {
+            lines.append("  Error: \(error)")
+            return lines.joined(separator: "\n")
+        }
+        guard !state.windows.isEmpty else {
+            lines.append("  No usage to show.")
+            return lines.joined(separator: "\n")
+        }
+        for window in state.windows {
+            let rate = WindowRate(window: window, provider: state.id, samples: history, now: now, lookback: options.lookback)
+            lines.append("  \(window.label) (\(window.short)): \(rateWindowText(window, rate: rate))")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private static func rateWindowText(_ window: UsageWindow, rate: WindowRate) -> String {
+        var parts: [String] = []
+        if window.isUncapped {
+            parts.append(window.detail ?? "on")
+        } else {
+            parts.append("\(percentText(window.used)) used")
+        }
+
+        if let percent = rate.recentPercentPerHour, let span = rate.recentSeconds {
+            var text = "recent \(rateText(percent))%/h"
+            if let amount = rate.recentAmountPerHour {
+                text += " (\(amountRateText(amount, currency: window.currency))/h)"
+            }
+            parts.append(text + " over \(spanText(span))")
+        } else if let amount = rate.recentAmountPerHour, let span = rate.recentSeconds {
+            parts.append("recent \(amountRateText(amount, currency: window.currency))/h over \(spanText(span))")
+        } else {
+            parts.append("recent not measured")
+        }
+        if let average = rate.averagePercentPerHour { parts.append("average \(rateText(average))%/h") }
+        if let safe = rate.safePercentPerHour { parts.append("safe \(rateText(safe))%/h") }
+        if let out = rate.runsOutInSeconds { parts.append("runs out in \(spanText(out))") }
+
+        if let drop = dropText(for: window) {
+            parts.append(drop.prefix(1).lowercased() + String(drop.dropFirst()))
+        } else if let date = window.resetsAt {
+            parts.append(resetText(date))
+        }
+        if window.needsAttention { parts.append("warning") }
+        return parts.joined(separator: " · ")
+    }
+
+    private static func amountRateText(_ value: Double, currency: String?) -> String {
+        let code = ((currency ?? "").isEmpty ? "USD" : currency!).uppercased()
+        let magnitude = abs(value)
+        let places = magnitude >= 0.01 ? 2 : (magnitude >= 0.0001 ? 4 : 8)
+        let text = decimalText(value, places: places)
+        return code == "USD" ? "$\(text)" : "\(text) \(code)"
+    }
+
     // MARK: - JSON output
 
     private static let iso: ISO8601DateFormatter = {
@@ -306,15 +565,41 @@ enum CommandLineTool {
         (value * 10_000).rounded() / 10_000
     }
 
-    private static func windowJSON(_ window: UsageWindow) -> [String: Any] {
-        let metered = !window.isUncapped
+    /// JSONSerialization prints a Double with every digit it holds, so 29% came
+    /// out as 28.999999999999996. A decimal number prints as the JSON number
+    /// the value was reported as.
+    private static func jsonNumber(_ value: Double) -> Any {
+        NSDecimalNumber(string: decimalText(value), locale: Locale(identifier: "en_US_POSIX"))
+    }
+
+    private static func orNull<T>(_ value: T?) -> Any {
+        guard let value else { return NSNull() }
+        return value
+    }
+
+    /// `precise` keeps the numbers exactly as the provider reported them, which
+    /// is what rate output is measured from. The plain read output rounds them
+    /// the way the menu bar and the panel do.
+    private static func windowJSON(_ window: UsageWindow, precise: Bool = false) -> [String: Any] {
+        let used = window.isUncapped ? nil : window.used
+        let values: (Any, Any, Any)
+        if let used {
+            if precise {
+                values = (jsonNumber(used), jsonNumber(used * 100), jsonNumber((1 - used) * 100))
+            } else {
+                values = (jsonNumber(round4(used)), jsonNumber(round1(used * 100)), jsonNumber(round1((1 - used) * 100)))
+            }
+        } else {
+            values = (NSNull(), NSNull(), NSNull())
+        }
+
         var dict: [String: Any] = [
             "id": window.id,
             "short": window.short,
             "label": window.label,
-            "used": metered ? round4(window.used) : NSNull(),
-            "used_percent": metered ? round1(window.used * 100) : NSNull(),
-            "remaining_percent": metered ? round1((1 - window.used) * 100) : NSNull(),
+            "used": values.0,
+            "used_percent": values.1,
+            "remaining_percent": values.2,
             "needs_attention": window.needsAttention,
             "uncapped": window.isUncapped,
         ]
@@ -327,7 +612,7 @@ enum CommandLineTool {
             dict["resets_in_seconds"] = NSNull()
         }
         dict["period_seconds"] = window.period ?? NSNull()
-        dict["regen_percent"] = window.regenAmount.map { round1($0 * 100) } ?? NSNull()
+        dict["regen_percent"] = window.regenAmount.map { jsonNumber(round1($0 * 100)) } ?? NSNull()
         switch window.pace() {
         case .unknown:
             dict["pace"] = NSNull()
@@ -337,31 +622,69 @@ enum CommandLineTool {
             dict["pace"] = "running_out"
             dict["runs_out_in_seconds"] = Int(max(0, left).rounded())
         }
-        if let spent = window.spent { dict["amount_spent"] = spent }
-        if let limit = window.limit { dict["amount_limit"] = limit }
-        if let remaining = window.remainingAmount { dict["amount_remaining"] = remaining }
+        if let spent = window.spent { dict["amount_spent"] = jsonNumber(spent) }
+        if let limit = window.limit { dict["amount_limit"] = jsonNumber(limit) }
+        if let remaining = window.remainingAmount { dict["amount_remaining"] = jsonNumber(remaining) }
         if let currency = window.currency { dict["currency"] = currency }
         return dict
     }
 
+    private static func providerJSON(_ state: ProviderState, windows: [[String: Any]]) -> [String: Any] {
+        var row: [String: Any] = [
+            "id": state.id,
+            "name": state.name,
+            "kind": state.kind,
+            "ok": state.error == nil,
+            "error": state.error ?? NSNull(),
+            "source": state.source ?? NSNull(),
+            "windows": windows,
+        ]
+        row["captured_at"] = state.capturedAt.map { iso.string(from: $0) } ?? NSNull()
+        return row
+    }
+
     private static func jsonRoot(_ states: [ProviderState]) -> [String: Any] {
-        let rows: [[String: Any]] = states.map { state in
-            var row: [String: Any] = [
-                "id": state.id,
-                "name": state.name,
-                "kind": state.kind,
-                "ok": state.error == nil,
-                "error": state.error ?? NSNull(),
-                "source": state.source ?? NSNull(),
-                "windows": state.windows.map(windowJSON),
-            ]
-            row["captured_at"] = state.capturedAt.map { iso.string(from: $0) } ?? NSNull()
-            return row
+        [
+            "schema_version": 1,
+            "generated_at": iso.string(from: Date()),
+            "providers": states.map { providerJSON($0, windows: $0.windows.map { windowJSON($0) }) },
+        ]
+    }
+
+    private static func rateRootJSON(
+        _ states: [ProviderState],
+        history: [UsageSample],
+        options: Options,
+        now: Date
+    ) -> [String: Any] {
+        let rows = states.map { state in
+            providerJSON(state, windows: state.windows.map { window in
+                var dict = windowJSON(window, precise: true)
+                let rate = WindowRate(window: window, provider: state.id, samples: history, now: now, lookback: options.lookback)
+                dict["rate"] = windowRateJSON(rate)
+                return dict
+            })
         }
         return [
             "schema_version": 1,
-            "generated_at": iso.string(from: Date()),
+            "generated_at": iso.string(from: now),
+            "lookback_seconds": Int(options.lookback),
+            "days": options.days,
             "providers": rows,
+        ]
+    }
+
+    private static func windowRateJSON(_ rate: WindowRate) -> [String: Any] {
+        [
+            "recent_percent_per_hour": orNull(rate.recentPercentPerHour.map(jsonNumber)),
+            "recent_amount_per_hour": orNull(rate.recentAmountPerHour.map(jsonNumber)),
+            "recent_over_seconds": orNull(rate.recentSeconds.map { Int($0.rounded()) }),
+            "recent_samples": orNull(rate.recentSamples),
+            "average_percent_per_hour": orNull(rate.averagePercentPerHour.map(jsonNumber)),
+            "safe_percent_per_hour": orNull(rate.safePercentPerHour.map(jsonNumber)),
+            "runs_out_in_seconds": orNull(rate.runsOutInSeconds.map { Int($0.rounded()) }),
+            "runs_out_at": orNull(rate.runsOutAt.map { iso.string(from: $0) }),
+            "lasts_until_reset": orNull(rate.lastsUntilReset),
         ]
     }
 
@@ -390,6 +713,7 @@ enum CommandLineTool {
 
         USAGE
           mersu-meter [provider ...] [--json]
+          mersu-meter rate [provider ...] [--json | --csv]
           mersu-meter list [--json]
           mersu-meter --help
           mersu-meter --version
@@ -397,25 +721,73 @@ enum CommandLineTool {
         With no provider, every configured provider is read. Name one or more by id,
         kind or name. Reads are live and use the same settings and keys as the app.
         Claude Code is asked with its own /usage command, which spends no model turn.
+        rate is also spelled history.
 
         EXAMPLES
           mersu-meter                   all configured providers
           mersu-meter claude            Claude Code limits and usage credits
           mersu-meter openrouter        OpenRouter
           mersu-meter claude --json     machine-readable output for scripts and agents
+          mersu-meter rate              how fast each window is being spent
+          mersu-meter rate --json       the same as numbers, for an automation
+          mersu-meter rate claude --window wk --csv
+                                        Claude's weekly samples, date and usage
+
+        RATE
+          rate reads every provider, then measures how fast each window is being
+          spent from the readings Meter records on every read, one a minute while
+          someone is at the Mac. Each window shows:
+
+            recent    percent of the allowance per hour, measured over --lookback
+            average   percent per hour since the window opened, the rate the app
+                      warns about when it would run out before the reset
+            safe      the fastest rate that still lasts until the window resets
+            runs out  when the allowance would be gone at the recent rate
+
+          A drop in usage starts the measurement over, since a window that reset or
+          refilled has not spent anything backward. Windows with no cap have no
+          percent to measure, so they carry a spend per hour instead.
 
         OPTIONS
           --json, --format json         print JSON instead of text
           --format text                 print text (default)
+          --csv, --format csv           print the recorded samples, without reading
+          --lookback <time>             how far back the recent rate looks (1h)
+          --window <name>               one window only, by id or short name
+          --days <n>                    how much history to read (7, up to 14)
           all                           read every configured provider
           list, providers               list configured providers without reading
           -h, --help                    show this help
           -V, --version                 show the version
 
+        CSV
+          One row per recorded reading, oldest first, with dates in UTC and usage in
+          percent of the window's allowance, as the provider reported it: Claude in
+          whole percents, Synthetic with its decimals. Windows with no cap have no
+          percent to log, so they are left out; their spend is in JSON.
+
+            date,usage
+            2026-12-27T08:38:33.123Z,29
+
+          With more than one window in the output, provider and window come first:
+
+            date,provider,window,usage
+
         OUTPUT
           Every window shows how much is used and how much is left, its reset time,
           and for money windows the amount spent, cap and remaining amount. JSON
           output carries the same fields, with percent and money values as numbers.
+          rate adds a rate object to each window:
+
+            recent_percent_per_hour    the rate over --lookback, null until measured
+            recent_amount_per_hour     the same in money for windows measured in it
+            recent_over_seconds        what that rate was measured over
+            recent_samples             how many readings it came from
+            average_percent_per_hour   the rate since the window opened
+            safe_percent_per_hour      the fastest rate that lasts until the reset
+            runs_out_in_seconds        when the allowance goes at the recent rate
+            runs_out_at                the same as a time
+            lasts_until_reset          whether the recent rate reaches the reset
 
         EXIT STATUS
           0  every requested provider answered

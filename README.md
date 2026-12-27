@@ -90,6 +90,8 @@ mersu-meter claude             # Claude Code limits and usage credits
 mersu-meter openrouter         # one provider
 mersu-meter claude openrouter  # several providers
 mersu-meter list               # configured providers, no reads
+mersu-meter rate               # how fast each window is being spent
+mersu-meter rate --csv         # the samples behind the rate, as CSV
 mersu-meter --json             # machine-readable output
 mersu-meter --help
 ```
@@ -107,9 +109,43 @@ Claude (claude) — Claude Code · updated just now
   Usage credits (credits): 24% used · 76% left · $12.05 of $50.00 spent · $37.95 left
 ```
 
-`--json` (or `--format json`) prints one object with `schema_version`, `generated_at` and `providers[]`. Each provider has `id`, `name`, `kind`, `ok`, `error`, `source`, `captured_at` and `windows[]`. Each window has `id`, `short`, `label`, `used`, `used_percent`, `remaining_percent`, `resets_at`, `resets_in_seconds`, `period_seconds`, `detail`, `needs_attention`, `pace` and, when the window is measured in money, `amount_spent`, `amount_limit`, `amount_remaining` and `currency`. A window with no cap has `uncapped: true` and null percentages, because there is no bar to draw.
+`--json` (or `--format json`) prints one object with `schema_version`, `generated_at` and `providers[]`. Each provider has `id`, `name`, `kind`, `ok`, `error`, `source`, `captured_at` and `windows[]`. Each window has `id`, `short`, `label`, `used`, `used_percent`, `remaining_percent`, `resets_at`, `resets_in_seconds`, `period_seconds`, `detail`, `needs_attention`, `pace` and, when the window is measured in money, `amount_spent`, `amount_limit`, `amount_remaining` and `currency`. A window with no cap has `uncapped: true` and null percentages, because there is no bar to draw. Numbers keep the value they were reported with, so a 29% reading is `29` and not `28.999999999999996`.
 
 Exit status is `0` when every requested provider answered, `1` when at least one could not be read (the JSON and text still include the others and the error), and `2` when the command line was not understood.
+
+### Rate and history
+
+`mersu-meter rate` answers how fast a window is being spent, for an automation that wants to hold itself to a pace. Meter records a sample of every window each time it reads, in the app and in the CLI alike, so the rate is measured from the same readings the menu bar saw. `rate` (also spelled `history`) reads every provider live, adds that reading to the log, and measures each window:
+
+```text
+Acme (acme) · updated just now
+  Session (5h): 13% used · recent 6.6%/h over 46m · average 6.2%/h · safe 29.3%/h · runs out in 13h 19m · resets in 2h 59m
+  Week (wk): 30% used · recent 0.5%/h over 51m · average 0.25%/h · safe 1.46%/h · runs out in 5d 20h · resets Tue 29 Dec 02:50
+```
+
+- `recent` is percent of the allowance per hour, measured across the readings in the last hour. `--lookback 30m`, `2h` or `7d` changes that. A drop starts the measurement over, because a window that reset or refilled has not spent anything backward.
+- `average` is the rate since the window opened, the one the app's pace warning uses. It is left out for the first 30 minutes of a window, for windows that refill at their next mark like Synthetic, and for windows with no cap.
+- `safe` is the fastest rate that still lasts until the window resets: whatever is left divided by the time to the reset.
+- `runs out` is when the allowance would be gone at the recent rate.
+
+`--window` narrows the output to one window, by its id or its short name: `--window wk`, `--window seven_day`, `--window 5h`.
+
+`rate --json` carries the same windows as a plain read, at full precision, each with a `rate` object: `recent_percent_per_hour`, `recent_amount_per_hour` for windows measured in money, `recent_over_seconds`, `recent_samples`, `average_percent_per_hour`, `safe_percent_per_hour`, `runs_out_in_seconds`, `runs_out_at` and `lasts_until_reset`. Anything that cannot be worked out yet is null.
+
+`rate --csv` prints the recorded samples instead, one row per reading, oldest first, and takes no new reading:
+
+```csv
+date,usage
+2026-12-27T08:38:33.123Z,29
+2026-12-27T08:39:33.100Z,29
+2026-12-27T08:40:33.087Z,31
+```
+
+Dates are ISO 8601 in UTC and `usage` is percent of the window's allowance. With more than one window in the output, `provider` and `window` come before `usage`. `--days 1` shortens the span, a week by default. Windows with no cap have no percentage to log, so CSV leaves them out, and their spend per hour is in the JSON.
+
+Samples are kept as the provider reported them, so the history is as fine-grained as the number behind it. Claude comes in whole percentage points from `/usage`, Synthetic in about ten decimals, and OpenRouter in dollars, which the JSON carries as `amount_spent`.
+
+The samples live in `~/Library/Application Support/Mersu Meter/history.txt`, CSV with a header, and `history-old.txt` holds the week before. A file fills for a week, then becomes the old one and the week before it is deleted, so there is always a full week to read and never more than two. Deleting either file is safe. A reading that repeats the last one for the same window within 30 seconds is not written twice, so a tool asking for its rate in a loop cannot fill the week's file.
 
 ## Updates
 

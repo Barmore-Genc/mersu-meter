@@ -33,22 +33,29 @@ struct UsageWindow: Identifiable, Sendable, Codable {
         return max(0, limit - spent)
     }
 
-    /// Whether the current average rate runs the allowance out before it resets.
-    func pace(now: Date = Date()) -> Pace {
+    /// The window's average rate since it opened. Nil when an average says
+    /// nothing yet: too early in the window, a window that refills at its next
+    /// mark, or no cap to measure against.
+    func averagePercentPerHour(now: Date = Date()) -> Double? {
         // A window that refills at its next mark is not racing a reset, so the
         // average rate says nothing about running out.
-        guard regenAmount == nil else { return .unknown }
-        guard !isUncapped else { return .unknown }
-        guard let resetsAt, let period, period > 0, used > 0 else { return .unknown }
+        guard regenAmount == nil else { return nil }
+        guard !isUncapped else { return nil }
+        guard let resetsAt, let period, period > 0, used > 0 else { return nil }
         let start = resetsAt.addingTimeInterval(-period)
         let elapsed = now.timeIntervalSince(start)
         let resetIn = resetsAt.timeIntervalSince(now)
 
         // Too little of the window has passed for an average rate to mean anything.
-        guard elapsed >= 30 * 60, elapsed < period, resetIn > 0 else { return .unknown }
+        guard elapsed >= 30 * 60, elapsed < period, resetIn > 0 else { return nil }
+        return used / elapsed * 3600 * 100
+    }
 
-        let rate = used / elapsed
-        let secondsLeft = max(0, 1 - used) / rate
+    /// Whether the current average rate runs the allowance out before it resets.
+    func pace(now: Date = Date()) -> Pace {
+        guard let rate = averagePercentPerHour(now: now), let resetsAt else { return .unknown }
+        let resetIn = resetsAt.timeIntervalSince(now)
+        let secondsLeft = max(0, 1 - used) / (rate / (3600 * 100))
         return secondsLeft >= resetIn ? .lasting : .runningOut(secondsLeft)
     }
 }
@@ -121,6 +128,7 @@ struct ProviderState: Identifiable, Sendable {
         let started = Date()
         do {
             let reading = try await provider.load(context)
+            History.record(reading, provider: provider.id)
             let summary = reading.windows
                 .map { window -> String in
                     if window.isUncapped { return "\(window.short) \(window.detail ?? "on")" }

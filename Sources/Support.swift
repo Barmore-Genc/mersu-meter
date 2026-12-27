@@ -9,6 +9,8 @@ enum Paths {
     }()
 
     static var configFile: URL { support.appendingPathComponent("providers.json") }
+    static var historyFile: URL { support.appendingPathComponent("history.txt") }
+    static var previousHistoryFile: URL { support.appendingPathComponent("history-old.txt") }
     static var previousStatuslineCommand: URL { support.appendingPathComponent("statusline-previous-command") }
 
     static var claudeSettings: URL {
@@ -57,6 +59,94 @@ func timestamp(_ value: Any?) -> Date? {
         return date
     }
     return nil
+}
+
+/// ISO 8601 in UTC with milliseconds: the stamp a sample is written with and
+/// the date column of the CSV the CLI prints.
+func isoText(_ date: Date) -> String {
+    isoFractional.string(from: date)
+}
+
+func isoDate(_ text: String) -> Date? {
+    isoFractional.date(from: text) ?? isoPlain.date(from: text)
+}
+
+/// A number written at the finest resolution any backend reports, without the
+/// noise binary floating point adds on top of it: `63.59` rather than
+/// `63.590000000000003`, and `29` for a percent that came in whole.
+func decimalText(_ value: Double, places: Int = 12) -> String {
+    guard value.isFinite else { return "0" }
+    var text = String(format: "%.\(places)f", value)
+    guard text.contains(".") else { return text == "-0" ? "0" : text }
+    while text.hasSuffix("0") { text.removeLast() }
+    if text.hasSuffix(".") { text.removeLast() }
+    return text == "-0" ? "0" : text
+}
+
+/// Up to `places` decimals with the trailing zeros trimmed, for text a person
+/// reads. Numbers meant for a tool go through `decimalText` untouched.
+func shortText(_ value: Double, places: Int = 2) -> String {
+    decimalText(value, places: places)
+}
+
+/// A rate for the text output, keeping a digit or two more when the number is
+/// small enough that two would round it away.
+func rateText(_ value: Double) -> String {
+    let magnitude = abs(value)
+    if magnitude >= 1 { return shortText(value, places: 2) }
+    if magnitude >= 0.01 { return shortText(value, places: 3) }
+    return shortText(value, places: 5)
+}
+
+/// A span of time said as shortly as it can be: `45s`, `58m`, `2h 7m`, `3d 4h`.
+func spanText(_ interval: TimeInterval) -> String {
+    let seconds = max(0, interval.rounded())
+    if seconds < 90 { return "\(Int(seconds))s" }
+    let minutes = Int((seconds / 60).rounded())
+    if minutes < 60 { return "\(minutes)m" }
+    let hours = minutes / 60
+    let rest = minutes % 60
+    if hours < 48 { return rest == 0 ? "\(hours)h" : "\(hours)h \(rest)m" }
+    let days = hours / 24
+    let shown = hours % 24
+    return shown == 0 ? "\(days)d" : "\(days)d \(shown)h"
+}
+
+/// One field of a CSV line, quoted only when it has to be.
+func csvField(_ text: String) -> String {
+    guard text.contains(",") || text.contains("\"") || text.contains("\n") else { return text }
+    return "\"" + text.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+}
+
+/// Splits one CSV line, undoing the quoting `csvField` adds.
+func csvFields(_ line: String) -> [String] {
+    var fields: [String] = []
+    var field = ""
+    var quoted = false
+    var index = line.startIndex
+    while index < line.endIndex {
+        let character = line[index]
+        index = line.index(after: index)
+        if quoted {
+            if character != "\"" {
+                field.append(character)
+            } else if index < line.endIndex, line[index] == "\"" {
+                field.append("\"")
+                index = line.index(after: index)
+            } else {
+                quoted = false
+            }
+        } else if character == "\"" && field.isEmpty {
+            quoted = true
+        } else if character == "," {
+            fields.append(field)
+            field = ""
+        } else {
+            field.append(character)
+        }
+    }
+    fields.append(field)
+    return fields
 }
 
 func value(at path: String, in root: Any) -> Any? {
