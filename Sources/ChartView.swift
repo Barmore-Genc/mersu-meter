@@ -8,7 +8,7 @@ struct UsageChartView: View {
     @State private var endDate: Date?
     @State private var resolution: ChartResolution = .perSample
     @State private var accumulation: ChartAccumulation = .cumulative
-    @State private var logScale = false
+    @State private var focused = false
     @State private var hidden: Set<String> = []
     @State private var derived = Derived()
 
@@ -94,14 +94,14 @@ struct UsageChartView: View {
                 .frame(width: 180)
                 .help("Cumulative shows the level each reading reported. Added draws a column for how much was used since the reading before it, or during each day.")
 
-                Picker("Y axis", selection: $logScale) {
-                    Text("Linear").tag(false)
-                    Text("Log").tag(true)
+                Picker("Y axis", selection: $focused) {
+                    Text("Full").tag(false)
+                    Text("Focused").tag(true)
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(width: 130)
-                .help("Log spreads out small values, which is easier to read when usage starts near zero.")
+                .frame(width: 150)
+                .help("Full starts the axis at zero. Focused fits it to the values in view, which shows small changes more clearly.")
 
                 Spacer()
             }
@@ -239,14 +239,9 @@ struct UsageChartView: View {
 
     private var axis: ChartAxis {
         let values = visibleItems.flatMap { $0.points.map(\.value) }
-        if logScale {
-            let positives = values.filter { $0 > 0 }
-            guard let low = positives.min(), let high = positives.max() else {
-                return .linear(top: 1)
-            }
-            return .logarithmic(low: low, high: high)
-        }
-        return .linear(top: max(values.max() ?? 0, 1))
+        guard let low = values.min(), let high = values.max() else { return .full(top: 1) }
+        if focused { return .focused(low: low, high: high) }
+        return .full(top: max(high, 1))
     }
 
     /// One unit when every visible series is measured the same way, which lets
@@ -663,8 +658,7 @@ private struct ChartPlot: View {
     }
 
     private func yPosition(_ value: Double, in plot: CGRect) -> CGFloat? {
-        guard let fraction = axis.fraction(value) else { return nil }
-        let clamped = min(max(fraction, 0), 1)
+        let clamped = min(max(axis.fraction(value), 0), 1)
         return plot.maxY - CGFloat(clamped) * plot.height
     }
 

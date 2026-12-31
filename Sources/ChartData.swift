@@ -202,73 +202,66 @@ enum ChartData {
     }
 }
 
-/// The Y axis of the chart: a linear run from zero, or a logarithmic one for
-/// values that span a wide range.
+/// The Y axis of the chart: from zero up to the highest value, or from the
+/// lowest value in view to the highest.
 struct ChartAxis: Equatable, Sendable {
     let min: Double
     let max: Double
-    let log: Bool
     let ticks: [Double]
 
-    /// Where `value` sits, 0 at the bottom and 1 at the top. Nil below a
-    /// logarithmic axis, which has no zero.
-    func fraction(_ value: Double) -> Double? {
-        if log {
-            guard value > 0, min > 0, max > min else { return nil }
-            return (log10(value) - log10(min)) / (log10(max) - log10(min))
-        }
-        guard max > min else { return nil }
+    /// Where `value` sits, 0 at the bottom and 1 at the top.
+    func fraction(_ value: Double) -> Double {
+        guard max > min else { return 0 }
         return (value - min) / (max - min)
     }
 
-    static func linear(top: Double, targetTicks: Int = 5) -> ChartAxis {
+    /// Zero up to a round step that covers `top`.
+    static func full(top: Double, targetTicks: Int = 5) -> ChartAxis {
         let top = Swift.max(top, 1e-9)
-        let rough = top / Double(Swift.max(targetTicks, 1))
-        let magnitude = pow(10, floor(log10(rough)))
-        let residual = rough / magnitude
-        let step: Double
-        if residual <= 1 {
-            step = magnitude
-        } else if residual <= 2 {
-            step = 2 * magnitude
-        } else if residual <= 2.5 {
-            step = 2.5 * magnitude
-        } else if residual <= 5 {
-            step = 5 * magnitude
-        } else {
-            step = 10 * magnitude
-        }
+        let step = niceStep(span: top, targetTicks: targetTicks)
         let maximum = ceil(top / step - 1e-9) * step
-        var ticks: [Double] = []
-        var tick = 0.0
-        while tick <= maximum + step * 1e-6 {
-            ticks.append(tick)
-            tick += step
-        }
-        return ChartAxis(min: 0, max: maximum, log: false, ticks: ticks)
+        return ChartAxis(min: 0, max: maximum, ticks: ticks(from: 0, through: maximum, step: step))
     }
 
-    static func logarithmic(low: Double, high: Double) -> ChartAxis {
-        let low = Swift.max(low, 1e-9)
-        let high = Swift.max(high, low)
-        let minExponent = floor(log10(low))
-        var maxExponent = ceil(log10(high))
-        if maxExponent - minExponent < 1 { maxExponent = minExponent + 1 }
-        let lowValue = pow(10, minExponent)
-        let highValue = pow(10, maxExponent)
-        let multipliers: [Double] = maxExponent - minExponent > 3 ? [1] : [1, 2, 5]
-        var ticks: [Double] = []
-        var exponent = minExponent
-        while exponent <= maxExponent {
-            for multiplier in multipliers {
-                let tick = multiplier * pow(10, exponent)
-                if tick >= lowValue * (1 - 1e-9), tick <= highValue * (1 + 1e-9) {
-                    ticks.append(tick)
-                }
-            }
-            exponent += 1
+    /// Only the stretch the values cover, widened to round steps with a little
+    /// air above and below so the lines do not sit on the frame.
+    static func focused(low: Double, high: Double, targetTicks: Int = 5) -> ChartAxis {
+        var low = low
+        var high = high
+        if high - low < 1e-9 {
+            let pad = Swift.max(abs(low) * 0.05, 0.5)
+            low -= pad
+            high += pad
         }
-        return ChartAxis(min: lowValue, max: highValue, log: true, ticks: ticks)
+        let air = (high - low) * 0.08
+        low = Swift.max(0, low - air)
+        high += air
+        let step = niceStep(span: high - low, targetTicks: targetTicks)
+        let minimum = floor(low / step + 1e-9) * step
+        var maximum = ceil(high / step - 1e-9) * step
+        if maximum <= minimum { maximum = minimum + step }
+        return ChartAxis(min: minimum, max: maximum, ticks: ticks(from: minimum, through: maximum, step: step))
+    }
+
+    private static func niceStep(span: Double, targetTicks: Int) -> Double {
+        let rough = Swift.max(span, 1e-9) / Double(Swift.max(targetTicks, 1))
+        let magnitude = pow(10, floor(log10(rough)))
+        let residual = rough / magnitude
+        if residual <= 1.5 { return magnitude }
+        if residual <= 3 { return 2 * magnitude }
+        if residual <= 7 { return 5 * magnitude }
+        return 10 * magnitude
+    }
+
+    private static func ticks(from low: Double, through high: Double, step: Double) -> [Double] {
+        guard step > 0, high >= low else { return [low] }
+        var values: [Double] = []
+        var tick = low
+        while tick <= high + step * 1e-6, values.count < 200 {
+            values.append(tick)
+            tick += step
+        }
+        return values
     }
 }
 
