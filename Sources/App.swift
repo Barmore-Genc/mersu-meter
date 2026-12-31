@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UserNotifications
 
 @main
 @MainActor
@@ -56,11 +57,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let settingsWindow = SettingsWindowController()
     private let logsWindow = LogsWindowController()
     private let syntheticETAWindow = SyntheticETAWindowController()
+    private let chartWindow = UsageChartWindowController()
+    private let alertWindow = AlertWindowController()
+    private let notificationDelegate = AlertNotificationDelegate()
     private var statusItem: NSStatusItem!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Log.launch()
         NSApp.mainMenu = Self.mainMenu()
+        UNUserNotificationCenter.current().delegate = notificationDelegate
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = statusItem.button {
             button.target = self
@@ -81,6 +86,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         store.onStatesChange = { [weak self] in self?.updateTitle() }
+        store.onAlert = { [weak self] hits in
+            guard let self else { return }
+            self.alertWindow.show(hits, warningColor: self.store.warningColor)
+        }
         store.start()
         Updater.shared.start()
         updateTitle()
@@ -153,10 +162,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(withTitle: "Settings…", action: #selector(settingsFromMenu), keyEquivalent: ",").target = self
         menu.addItem(withTitle: "Logs…", action: #selector(logsFromMenu), keyEquivalent: "l").target = self
         menu.addItem(withTitle: "Refresh", action: #selector(refreshFromMenu), keyEquivalent: "r").target = self
+        menu.addItem(.separator())
         if store.hasToken("synthetic") {
-            menu.addItem(.separator())
             menu.addItem(withTitle: "Get ETA for Synthetic", action: #selector(syntheticETAFromMenu), keyEquivalent: "").target = self
         }
+        menu.addItem(withTitle: "Usage Chart…", action: #selector(chartFromMenu), keyEquivalent: "").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Mersu Meter", action: #selector(quit), keyEquivalent: "q").target = self
 
@@ -172,6 +182,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.close()
         store.refresh(.syntheticETA)
         syntheticETAWindow.show(store: store)
+    }
+    @objc private func chartFromMenu() {
+        panel.close()
+        store.refresh(.chart)
+        chartWindow.show(store: store)
     }
     @objc private func quit() { NSApp.terminate(nil) }
 }
@@ -209,6 +224,27 @@ final class SyntheticETAWindowController {
             created.title = "Synthetic ETA"
             created.styleMask = [.titled, .closable]
             created.isReleasedWhenClosed = false
+            window = created
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        window?.center()
+        window?.makeKeyAndOrderFront(nil)
+    }
+}
+
+@MainActor
+final class UsageChartWindowController {
+    private var window: NSWindow?
+
+    func show(store: Store) {
+        if window == nil {
+            let hosting = NSHostingController(rootView: UsageChartView(store: store))
+            let created = NSWindow(contentViewController: hosting)
+            created.title = "Usage Chart"
+            created.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+            created.isReleasedWhenClosed = false
+            created.minSize = NSSize(width: 760, height: 460)
+            created.setContentSize(NSSize(width: 940, height: 620))
             window = created
         }
         NSApp.activate(ignoringOtherApps: true)

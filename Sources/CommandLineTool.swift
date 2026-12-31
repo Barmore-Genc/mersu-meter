@@ -9,6 +9,7 @@ enum CommandLineTool {
         case read
         case rate
         case list
+        case alert
         case help
         case version
     }
@@ -24,6 +25,7 @@ enum CommandLineTool {
         var format: Format = .text
         var selectors: [String] = []
         var windows: [String] = []
+        var alertArguments: [String] = []
         var lookback: TimeInterval = 3600
         var days: Double = 7
         /// Whether --window, --lookback or --days was given. Only rate takes them.
@@ -60,6 +62,8 @@ enum CommandLineTool {
             code = 0
         case .list:
             code = list(options)
+        case .alert:
+            code = alert(options)
         case .read:
             code = await read(options)
         case .rate:
@@ -104,17 +108,26 @@ enum CommandLineTool {
                 if options.command == .read { options.command = .list }
             case "rate", "history":
                 if options.command == .read { options.command = .rate }
+            case "alert", "alerts":
+                if options.command == .read { options.command = .alert }
             case "all":
                 options.selectors.removeAll()
             default:
                 if argument.hasPrefix("-") {
                     throw UsageError.message("Unknown option '\(argument)'.")
                 }
-                options.selectors.append(argument)
+                if options.command == .alert {
+                    options.alertArguments.append(argument)
+                } else {
+                    options.selectors.append(argument)
+                }
             }
         }
         if options.command == .list && !options.selectors.isEmpty {
             throw UsageError.message("list takes no provider names.")
+        }
+        if options.command == .alert && !options.selectors.isEmpty {
+            throw UsageError.message("alert takes no provider names.")
         }
         if options.command == .help || options.command == .version {
             return options
@@ -438,6 +451,119 @@ enum CommandLineTool {
         return 0
     }
 
+    // MARK: - Alerts
+
+    private static func alert(_ options: Options) -> Int32 {
+        var config = AlertsConfig.load()
+        let changing = !options.alertArguments.isEmpty
+        if changing {
+            do {
+                try applyAlertArguments(options.alertArguments, to: &config)
+            } catch {
+                fail(error.localizedDescription)
+                return 2
+            }
+            config.save()
+            Log.info("cli: alerts set to \(config.summary)")
+        }
+
+        if options.format == .json {
+            printJSON(alertJSON(config))
+            return 0
+        }
+        print(alertText(config, changed: changing))
+        return 0
+    }
+
+    private static func applyAlertArguments(_ arguments: [String], to config: inout AlertsConfig) throws {
+        var index = 0
+        while index < arguments.count {
+            let raw = arguments[index]
+            index += 1
+            var key = raw.lowercased()
+            var inline: String?
+            if let equals = raw.firstIndex(of: "=") {
+                key = String(raw[..<equals]).lowercased()
+                inline = String(raw[raw.index(after: equals)...])
+            }
+
+            func value(_ complaint: String) throws -> String {
+                if let inline { return inline }
+                guard index < arguments.count else { throw UsageError.message(complaint) }
+                defer { index += 1 }
+                return arguments[index]
+            }
+
+            switch key {
+            case "on":
+                guard inline == nil else { throw UsageError.message("Use on its own to turn every alert channel on.") }
+                config.notification = true
+                config.popup = true
+                config.menuBarMark = true
+            case "off":
+                guard inline == nil else { throw UsageError.message("Use off on its own to turn every alert channel off.") }
+                config.notification = false
+                config.popup = false
+                config.menuBarMark = false
+                config.command = ""
+            case "notification", "notifications", "notify":
+                config.notification = try flag(try value("notification needs on or off."))
+            case "popup":
+                config.popup = try flag(try value("popup needs on or off."))
+            case "mark", "menubar", "badge":
+                config.menuBarMark = try flag(try value("mark needs on or off."))
+            case "command", "shell":
+                config.command = try value("command needs a shell command, or '' to clear it.")
+            case "repeat":
+                let text = try value("repeat needs a number of minutes, 0 or more.")
+                guard let minutes = Double(text), minutes >= 0 else {
+                    throw UsageError.message("repeat takes a number of minutes, 0 or more.")
+                }
+                config.repeatMinutes = minutes
+            default:
+                throw UsageError.message("Unknown alert setting '\(raw)'. Use notification, popup, mark, command, repeat, on or off.")
+            }
+        }
+    }
+
+    private static func flag(_ text: String) throws -> Bool {
+        switch text.lowercased() {
+        case "on", "true", "yes", "1", "enabled": return true
+        case "off", "false", "no", "0", "disabled": return false
+        default: throw UsageError.message("Expected on or off, got '\(text)'.")
+        }
+    }
+
+    private static func alertText(_ config: AlertsConfig, changed: Bool) -> String {
+        let command = config.commandText.isEmpty ? "(none)" : config.commandText
+        let repeatText = config.repeatMinutes > 0 ? "every \(shortText(config.repeatMinutes, places: 1)) min" : "once per window"
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let path = Paths.alertsFile.path
+        let shownPath = path.hasPrefix(home) ? "~" + path.dropFirst(home.count) : path
+        var lines = [
+            "Alerts fire when a window turns red in Meter:",
+            "  notification   \(config.notification ? "on" : "off")",
+            "  popup          \(config.popup ? "on" : "off")",
+            "  menu bar mark  \(config.menuBarMark ? "on" : "off")",
+            "  command        \(command)",
+            "  repeat         \(repeatText)",
+            "Stored in \(shownPath).",
+        ]
+        if changed { lines.append("Meter reads it on its next refresh, within a minute.") }
+        return lines.joined(separator: "\n")
+    }
+
+    private static func alertJSON(_ config: AlertsConfig) -> [String: Any] {
+        [
+            "notification": config.notification,
+            "popup": config.popup,
+            "menu_bar_mark": config.menuBarMark,
+            "command": config.command,
+            "repeat_minutes": jsonNumber(config.repeatMinutes),
+            "file": Paths.alertsFile.path,
+        ]
+    }
+
     // MARK: - Text output
 
     private static func humanBlock(_ state: ProviderState) -> String {
@@ -715,13 +841,14 @@ enum CommandLineTool {
           mersu-meter [provider ...] [--json]
           mersu-meter rate [provider ...] [--json | --csv]
           mersu-meter list [--json]
+          mersu-meter alert [setting value ...] [--json]
           mersu-meter --help
           mersu-meter --version
 
         With no provider, every configured provider is read. Name one or more by id,
         kind or name. Reads are live and use the same settings and keys as the app.
         Claude Code is asked with its own /usage command, which spends no model turn.
-        rate is also spelled history.
+        rate is also spelled history. alert is also spelled alerts.
 
         EXAMPLES
           mersu-meter                   all configured providers
@@ -732,6 +859,51 @@ enum CommandLineTool {
           mersu-meter rate --json       the same as numbers, for an automation
           mersu-meter rate claude --window wk --csv
                                         Claude's weekly samples, date and usage
+          mersu-meter alert             what alerts do right now
+          mersu-meter alert notification on popup on
+          mersu-meter alert command 'terminal-notifier -title "$METER_ALERT_TITLE" -message "$METER_ALERT_BODY"'
+          mersu-meter alert repeat 60
+          mersu-meter alert off         every channel off
+
+        ALERTS
+          An alert fires when a window turns red in the app: 90% or more used,
+          or an average rate that runs the allowance out before it resets. It
+          fires once when the window turns red, and again after repeat minutes
+          while it stays red. Each alert setting:
+
+            notification on|off   a macOS notification from Meter
+            popup on|off          a window in the corner of the screen
+            mark on|off           a warning mark ahead of the menu bar numbers,
+                                  which also shows a window hidden from the bar
+            command <shell>       a shell command, or '' to clear it
+            repeat <minutes>      how often to remind while a window stays red,
+                                  0 for once per window (default)
+            on, off               every channel on, or every channel off
+
+          Settings take effect in the running app on its next refresh, within a
+          minute. They live in alerts.json next to providers.json.
+
+          The shell command runs once per alerting window with these variables:
+
+            METER_ALERT_PROVIDER         provider id, like claude
+            METER_ALERT_PROVIDER_NAME    provider name, like Claude
+            METER_ALERT_WINDOW           window id, like seven_day
+            METER_ALERT_SHORT            short name, like wk
+            METER_ALERT_LABEL            window label, like Week
+            METER_ALERT_USED_PERCENT     percent of the allowance used
+            METER_ALERT_REASON           running_out or high_usage
+            METER_ALERT_TITLE            "Claude Week"
+            METER_ALERT_BODY             one sentence saying what happened
+            METER_ALERT_MESSAGE          title and body together
+            METER_ALERT_RESETS_AT        reset time, ISO 8601, when known
+            METER_ALERT_RUNS_OUT_IN_SECONDS  time until the allowance is gone,
+                                      when the rate is what turned it red
+
+          and the same alert as JSON on stdin:
+
+            { "schema_version": 1, "generated_at": "...", "alert": { ... } }
+
+          The command gets 30 seconds. Its exit code and output go to the log.
 
         RATE
           rate reads every provider, then measures how fast each window is being

@@ -9,6 +9,7 @@ enum Paths {
     }()
 
     static var configFile: URL { support.appendingPathComponent("providers.json") }
+    static var alertsFile: URL { support.appendingPathComponent("alerts.json") }
     static var historyFile: URL { support.appendingPathComponent("history.txt") }
     static var previousHistoryFile: URL { support.appendingPathComponent("history-old.txt") }
     static var previousStatuslineCommand: URL { support.appendingPathComponent("statusline-previous-command") }

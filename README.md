@@ -67,6 +67,74 @@ For each window, Meter assumes the average rate since the window opened holds. I
 
 `used` at or above 90% is warned about regardless of pace. The warning color is set in Settings → Appearance.
 
+## Usage chart
+
+Right-click the menu bar item and choose **Usage Chart…** for the history in a window. Every reading Meter records, in the app or in the CLI, is a sample, and the window draws the samples as an interactive chart.
+
+- **From** and **To** pick the days to show. The chart opens on the last seven days, or on whatever there is when the history is shorter.
+- The list on the left ticks which providers and windows to draw, and each keeps its own color.
+- **Per sample** plots every reading. **Per day** plots one point a day: the last reading of the day for *Cumulative*, or what the day used for *Added*.
+- **Cumulative** is the level each reading reported. **Added** is how much was used since the reading before it, so a reset or a refill adds nothing rather than counting backward.
+- The Y axis is **Linear**, from zero up to the highest value in view, or **Log**, which spreads out values that start near zero. Zero has no place on a log axis, so those points are left out of it.
+- Hovering draws a crosshair and lists every visible window's value at that moment.
+
+Windows with no cap, like usage credits, are drawn as the money spent instead of a percentage. History holds two weeks of samples, so that is the most the chart can show.
+
+## Alerts
+
+An alert fires when a window turns red: 90% or more used, or the average rate since the window opened would run the allowance out before it resets. A window fires once when it turns red, and again after **Remind** minutes while it stays red. A window that stops being red, because it reset, starts a new alert the next time it turns red.
+
+Settings → Alerts picks what happens:
+
+- **Notification** sends a macOS notification with a sound. The first time it is on, macOS asks whether Meter may send notifications.
+- **Popup** opens a small window in the corner of the screen saying which window turned red and why.
+- **Warning mark in the menu bar** puts a warning triangle before the menu bar numbers while any window needs attention, so a red window that is hidden from the menu bar still shows.
+- **Shell command** runs a command once per alerting window, with the alert in its environment and on its standard input.
+- **Remind** sets how often a window that stays red fires again. Zero, the default, is once per window.
+
+The settings live in `~/Library/Application Support/Mersu Meter/alerts.json`:
+
+```json
+{
+  "command" : "terminal-notifier -title \"$METER_ALERT_TITLE\" -message \"$METER_ALERT_BODY\"",
+  "menuBarMark" : true,
+  "notification" : true,
+  "popup" : false,
+  "repeatMinutes" : 0
+}
+```
+
+The app reads the file again on every refresh, so a change made with the CLI takes effect within a minute.
+
+### Alert command
+
+The command runs through `/bin/sh -c` with 30 seconds to finish. `/opt/homebrew/bin`, `/usr/local/bin` and `~/.local/bin` are added to `PATH`, because an app started from Finder does not inherit the shell's. The exit code and the first lines of its output go to the log.
+
+| Variable | What it holds |
+| --- | --- |
+| `METER_ALERT_PROVIDER` | provider id, like `claude` |
+| `METER_ALERT_PROVIDER_NAME` | provider name, like `Claude` |
+| `METER_ALERT_WINDOW` | window id, like `seven_day` |
+| `METER_ALERT_SHORT` | short name, like `wk` |
+| `METER_ALERT_LABEL` | window label, like `Week` |
+| `METER_ALERT_USED_PERCENT` | percent of the allowance used |
+| `METER_ALERT_REASON` | `running_out` when the rate is what turned it red, or `high_usage` at 90% and above |
+| `METER_ALERT_TITLE` | provider and window, like `Claude Week` |
+| `METER_ALERT_BODY` | one sentence saying what happened |
+| `METER_ALERT_MESSAGE` | title and body together |
+| `METER_ALERT_RESETS_AT` | reset time, ISO 8601, when known |
+| `METER_ALERT_RUNS_OUT_IN_SECONDS` | time until the allowance is gone, when known |
+
+Standard input carries the same alert as JSON:
+
+```json
+{
+  "alert" : { "provider" : "claude", "window" : "seven_day", "used_percent" : 92, "reason" : "high_usage", "..." : "..." },
+  "generated_at" : "2026-12-27T08:38:33.123Z",
+  "schema_version" : 1
+}
+```
+
 ## Build
 
 ```bash
@@ -92,6 +160,9 @@ mersu-meter claude openrouter  # several providers
 mersu-meter list               # configured providers, no reads
 mersu-meter rate               # how fast each window is being spent
 mersu-meter rate --csv         # the samples behind the rate, as CSV
+mersu-meter alert              # what alerts do right now
+mersu-meter alert notification on popup on
+mersu-meter alert command 'terminal-notifier -title "$METER_ALERT_TITLE" -message "$METER_ALERT_BODY"'
 mersu-meter --json             # machine-readable output
 mersu-meter --help
 ```
@@ -146,6 +217,19 @@ Dates are ISO 8601 in UTC and `usage` is percent of the window's allowance. With
 Samples are kept as the provider reported them, so the history is as fine-grained as the number behind it. Claude comes in whole percentage points from `/usage`, Synthetic in about ten decimals, and OpenRouter in dollars, which the JSON carries as `amount_spent`.
 
 The samples live in `~/Library/Application Support/Mersu Meter/history.txt`, CSV with a header, and `history-old.txt` holds the week before. A file fills for a week, then becomes the old one and the week before it is deleted, so there is always a full week to read and never more than two. Deleting either file is safe. A reading that repeats the last one for the same window within 30 seconds is not written twice, so a tool asking for its rate in a loop cannot fill the week's file.
+
+### Alerts from the command line
+
+`mersu-meter alert` reads and changes the [alert settings](#alerts), so a script or an AI agent can set them up. With no arguments it prints what alerts do now; `--json` prints the same as an object. Each setting is a key and a value, and several can go in one call:
+
+```bash
+mersu-meter alert notification on popup on mark on
+mersu-meter alert command 'say "$METER_ALERT_MESSAGE"'
+mersu-meter alert repeat 60
+mersu-meter alert off        # every channel off
+```
+
+`notification`, `popup` and `mark` take `on` or `off`; `command` takes a shell command or `''` to clear it; `repeat` takes minutes, `0` for once per window; `on` and `off` on their own turn every channel on or off, keeping `repeat`. The change is written at once and the running app picks it up on its next refresh, within a minute.
 
 ## Updates
 
@@ -226,6 +310,10 @@ Kinds: `claude`, `synthetic`, `opencode`, `openrouter`, `command`.
 ### Menu bar
 
 Settings → Menu bar lists every provider. The ones above the line show in the menu bar in that order, and the ones below it stay out. Drag a row, or use its up and down arrows, to reorder within either group; the X hides a shown provider and the + brings a hidden one back. The arrows and buttons carry VoiceOver labels, so none of it needs a mouse. Each reading starts with its provider's mark, like `[Claude] 45% / 12% · [OpenRouter] 30%`. A command provider has no mark of its own, so it falls back to its name. One provider always stays above the line.
+
+### Alerts file
+
+Settings → Alerts writes `~/Library/Application Support/Mersu Meter/alerts.json`, and the app reads it again on every refresh. Its keys are `notification`, `popup`, `menuBarMark`, `command` and `repeatMinutes`. A missing file, or a key missing from it, means the same as `false`, an empty command and a repeat of zero.
 
 ### Custom providers
 

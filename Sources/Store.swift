@@ -27,6 +27,7 @@ enum RefreshTrigger: Equatable {
     case signedIn
     case woke
     case syntheticETA
+    case chart
     case scheduled(battery: Bool, active: Bool)
 
     var isAsked: Bool {
@@ -45,6 +46,7 @@ enum RefreshTrigger: Equatable {
         case .signedIn: return "after sign in"
         case .woke: return "back at the Mac"
         case .syntheticETA: return "Synthetic ETA"
+        case .chart: return "usage chart"
         case let .scheduled(battery, active):
             let charge = battery ? "battery, " : ""
             return "scheduled (\(charge)\(active ? "active" : "idle"))"
@@ -111,12 +113,25 @@ final class Store: ObservableObject {
         }
     }
 
+    /// Read from `alerts.json` on every refresh, so a change made with the CLI
+    /// takes effect on the next read.
+    @Published private(set) var alertConfig = AlertsConfig.load()
+    /// Every window that is red right now.
+    @Published private(set) var alertHits: [AlertHit] = []
+    @Published private(set) var notificationsAllowed = false
+    @Published private(set) var notificationsDenied = false
+
     let signIn = SignInController()
     var onStatesChange: (() -> Void)?
+    /// Called with the windows that just turned red, when the popup is on.
+    var onAlert: (([AlertHit]) -> Void)?
 
     private var providers: [UsageProvider] = []
     private var config = defaultConfig
     private var timer: Timer?
+    /// When each alerting window last fired an alert, so one that stays red
+    /// does not fire on every read.
+    private var alertEpisodes: [String: Date] = [:]
     /// When a window's used share last moved, which is how the meter knows someone
     /// is working and worth watching closely.
     private var lastChange: Date?
@@ -262,6 +277,11 @@ final class Store: ObservableObject {
         let labelled = providers.count > 1
         let muted = NSColor.labelColor.withAlphaComponent(0.5)
         let title = NSMutableAttributedString()
+
+        if alertMark, let mark = ProviderIcons.alertAttachment(color: warningColor, pointSize: font.pointSize) {
+            title.append(mark)
+            title.append(NSAttributedString(string: " ", attributes: [.font: font]))
+        }
 
         for (index, provider) in providers.enumerated() {
             if index > 0 {
@@ -488,6 +508,7 @@ final class Store: ObservableObject {
             self.noteChange(loaded)
             self.states = providers.map { loaded[$0.id] ?? ProviderState(id: $0.id, name: $0.name, kind: $0.kind) }
             self.lastRefresh = Date()
+            self.evaluateAlerts()
             Log.info("refresh: done in \(seconds(since: started)), menu bar \(self.statusTitle)")
             // A refresh that finishes at once would end the arrow's turn before
             // anyone sees it, so it keeps turning for a moment either way.
@@ -517,6 +538,78 @@ final class Store: ObservableObject {
                 return
             }
         }
+    }
+
+    // MARK: - Alerts
+
+    /// True while the menu bar should show the warning mark ahead of its
+    /// numbers, so a red window that is hidden from the menu bar still shows.
+    var alertMark: Bool { alertConfig.menuBarMark && !alertHits.isEmpty }
+
+    func updateAlerts(_ change: (inout AlertsConfig) -> Void) {
+        var updated = alertConfig
+        change(&updated)
+        guard updated != alertConfig else { return }
+        alertConfig = updated
+        updated.save()
+        onStatesChange?()
+    }
+
+    func refreshNotificationAccess() {
+        AlertNotifications.status { [weak self] status in
+            self?.notificationsAllowed = status == .authorized || status == .provisional
+            self?.notificationsDenied = status == .denied
+        }
+    }
+
+    func requestNotificationAccess() {
+        AlertNotifications.request { [weak self] granted in
+            self?.notificationsAllowed = granted
+            self?.notificationsDenied = !granted
+        }
+    }
+
+    /// Decides which windows fire an alert on this read. A window fires when it
+    /// turns red and not again until it stops being red, unless the config asks
+    /// for a reminder after `repeatMinutes`.
+    private func evaluateAlerts(now: Date = Date()) {
+        let stored = AlertsConfig.load()
+        if stored != alertConfig {
+            alertConfig = stored
+            Log.info("alerts: settings changed, \(stored.summary)")
+        }
+
+        let hits = AlertHit.hits(from: states, now: now)
+        if hits != alertHits {
+            alertHits = hits
+            onStatesChange?()
+        }
+
+        let active = Set(hits.map(\.id))
+        alertEpisodes = alertEpisodes.filter { active.contains($0.key) }
+        guard alertConfig.anyChannel else { return }
+
+        let gap = alertConfig.repeatInterval
+        var fired: [AlertHit] = []
+        for hit in hits {
+            if let last = alertEpisodes[hit.id] {
+                guard gap > 0, now.timeIntervalSince(last) >= gap else { continue }
+            }
+            alertEpisodes[hit.id] = now
+            fired.append(hit)
+        }
+        guard !fired.isEmpty else { return }
+        fire(fired, now: now)
+    }
+
+    private func fire(_ hits: [AlertHit], now: Date) {
+        let config = alertConfig
+        for hit in hits {
+            Log.info("alert: \(hit.message)")
+            if config.notification { AlertNotifications.send(hit) }
+            if !config.commandText.isEmpty { AlertCommand.run(config.commandText, hit: hit, now: now) }
+        }
+        if config.popup { onAlert?(hits) }
     }
 
     func refreshAuth() {

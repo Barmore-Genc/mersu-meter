@@ -29,6 +29,10 @@ struct SettingsView: View {
                         }
                     }
 
+                    block("Alerts") {
+                        AlertsSection(store: store)
+                    }
+
                     block("Appearance") {
                         ColorPicker("Warning color", selection: Binding(
                             get: { Color(nsColor: store.warningColor) },
@@ -73,7 +77,7 @@ struct SettingsView: View {
             .padding(.horizontal, 18)
             .padding(.vertical, 10)
         }
-        .frame(width: 460, height: 520)
+        .frame(width: 460, height: 580)
     }
 
     private var version: String {
@@ -326,6 +330,88 @@ private struct CommandLineSection: View {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         let shown = path.hasPrefix(home) ? "~" + path.dropFirst(home.count) : path
         return "Installed at \(shown)"
+    }
+}
+
+private struct AlertsSection: View {
+    @ObservedObject var store: Store
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("A window turns red at 90% used, or when the current rate would run the allowance out before it resets. Alerts fire when a window turns red.")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Toggle("Notification", isOn: Binding(
+                get: { store.alertConfig.notification },
+                set: { on in
+                    store.updateAlerts { $0.notification = on }
+                    if on { store.requestNotificationAccess() }
+                }
+            ))
+            .onAppear {
+                store.refreshNotificationAccess()
+                if store.alertConfig.notification, !store.notificationsAllowed, !store.notificationsDenied {
+                    store.requestNotificationAccess()
+                }
+            }
+
+            if store.alertConfig.notification, store.notificationsDenied {
+                Text("Notifications are turned off for Mersu Meter. Allow them in System Settings > Notifications.")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Toggle("Popup", isOn: Binding(
+                get: { store.alertConfig.popup },
+                set: { on in store.updateAlerts { $0.popup = on } }
+            ))
+
+            Toggle("Warning mark in the menu bar", isOn: Binding(
+                get: { store.alertConfig.menuBarMark },
+                set: { on in store.updateAlerts { $0.menuBarMark = on } }
+            ))
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Shell command")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                TextField("say \"$METER_ALERT_MESSAGE\"", text: Binding(
+                    get: { store.alertConfig.command },
+                    set: { text in store.updateAlerts { $0.command = text } }
+                ))
+                .textFieldStyle(.roundedBorder)
+                .font(.system(size: 11, design: .monospaced))
+                Text("Runs once per alerting window with METER_ALERT_PROVIDER, METER_ALERT_WINDOW, METER_ALERT_LABEL, METER_ALERT_USED_PERCENT, METER_ALERT_REASON and METER_ALERT_MESSAGE set, and the alert as JSON on stdin. Leave empty to turn it off.")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Stepper(
+                repeatText,
+                value: Binding(
+                    get: { store.alertConfig.repeatMinutes },
+                    set: { minutes in store.updateAlerts { $0.repeatMinutes = max(0, minutes) } }
+                ),
+                in: 0...2880,
+                step: 30
+            )
+
+            Text("The mersu-meter command changes these too: mersu-meter alert --help.")
+                .font(.system(size: 10))
+                .foregroundStyle(.tertiary)
+        }
+        .padding(.vertical, 2)
+    }
+
+    private var repeatText: String {
+        let minutes = store.alertConfig.repeatMinutes
+        if minutes <= 0 { return "Remind once while it stays red" }
+        if minutes < 60 { return "Remind every \(Int(minutes)) min while it stays red" }
+        return "Remind every \(shortText(minutes / 60, places: 1))h while it stays red"
     }
 }
 

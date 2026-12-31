@@ -41,6 +41,26 @@ enum ProviderIcons {
         return NSAttributedString(attachment: attachment)
     }
 
+    /// The warning mark the menu bar shows ahead of its numbers while a window
+    /// needs attention, colored the same as the warning text.
+    static func alertAttachment(color: NSColor, pointSize: CGFloat) -> NSAttributedString? {
+        let configuration = NSImage.SymbolConfiguration(pointSize: pointSize, weight: .semibold)
+        guard let symbol = NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: "Alert")?
+            .withSymbolConfiguration(configuration) else { return nil }
+        let size = symbol.size
+        let tinted = NSImage(size: size, flipped: false) { rect in
+            symbol.draw(in: rect)
+            color.setFill()
+            rect.fill(using: .sourceIn)
+            return true
+        }
+        tinted.isTemplate = false
+        let attachment = NSTextAttachment()
+        attachment.image = tinted
+        attachment.bounds = CGRect(x: 0, y: -2.5, width: size.width, height: size.height)
+        return NSAttributedString(attachment: attachment)
+    }
+
     private static func resourceURL(for kind: String) -> URL? {
         guard let name = resources[kind] else { return nil }
         return Bundle.main.url(forResource: name, withExtension: "svg", subdirectory: "Providers")
