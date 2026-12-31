@@ -390,28 +390,66 @@ private struct AlertsSection: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            Stepper(
-                repeatText,
-                value: Binding(
+            HStack(spacing: 8) {
+                Text("Remind")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Picker("Remind", selection: Binding(
                     get: { store.alertConfig.repeatMinutes },
                     set: { minutes in store.updateAlerts { $0.repeatMinutes = max(0, minutes) } }
-                ),
-                in: 0...2880,
-                step: 30
-            )
+                )) {
+                    ForEach(repeatOptions, id: \.minutes) { option in
+                        Text(option.label).tag(option.minutes)
+                    }
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .frame(width: 190)
+            }
 
-            Text("The mersu-meter command changes these too: mersu-meter alert --help.")
+            HStack(spacing: 8) {
+                Button("Test") { store.sendTestAlert() }
+                    .font(.system(size: 11))
+                    .disabled(!store.alertConfig.anyChannel)
+                Text("Sends a made-up alert through every channel that is on.")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Text("The mersu-meter command changes and tests these too: mersu-meter alert --help.")
                 .font(.system(size: 10))
                 .foregroundStyle(.tertiary)
         }
         .padding(.vertical, 2)
     }
 
-    private var repeatText: String {
-        let minutes = store.alertConfig.repeatMinutes
-        if minutes <= 0 { return "Remind once while it stays red" }
-        if minutes < 60 { return "Remind every \(Int(minutes)) min while it stays red" }
-        return "Remind every \(shortText(minutes / 60, places: 1))h while it stays red"
+    private var repeatOptions: [(minutes: Double, label: String)] {
+        var options: [(minutes: Double, label: String)] = [
+            (0, "Once"),
+            (15, "Every 15 minutes"),
+            (30, "Every 30 minutes"),
+            (60, "Every hour"),
+            (120, "Every 2 hours"),
+            (240, "Every 4 hours"),
+            (480, "Every 8 hours"),
+            (720, "Every 12 hours"),
+            (1440, "Every day"),
+        ]
+        let current = store.alertConfig.repeatMinutes
+        if !options.contains(where: { $0.minutes == current }) {
+            options.append((current, repeatLabel(current)))
+            options.sort { $0.minutes < $1.minutes }
+        }
+        return options
+    }
+
+    private func repeatLabel(_ minutes: Double) -> String {
+        if minutes <= 0 { return "Once" }
+        if minutes < 60 { return "Every \(shortText(minutes, places: 1)) minutes" }
+        if minutes < 1440 { return "Every \(shortText(minutes / 60, places: 1)) hours" }
+        return "Every \(shortText(minutes / 1440, places: 1)) days"
     }
 }
 

@@ -132,6 +132,7 @@ final class Store: ObservableObject {
     /// When each alerting window last fired an alert, so one that stays red
     /// does not fire on every read.
     private var alertEpisodes: [String: Date] = [:]
+    private var alertObservers: [NSObjectProtocol] = []
     /// When a window's used share last moved, which is how the meter knows someone
     /// is working and worth watching closely.
     private var lastChange: Date?
@@ -341,6 +342,7 @@ final class Store: ObservableObject {
         Power.observe { [weak self] in
             Task { @MainActor in self?.powerChanged() }
         }
+        observeAlertSignals()
         Log.info("power: \(Power.onBattery ? "battery" : "adapter")")
         away = Idle.noOneThere
         displayOff = Display.isOff
@@ -553,6 +555,62 @@ final class Store: ObservableObject {
         alertConfig = updated
         updated.save()
         onStatesChange?()
+    }
+
+    /// The CLI announces its changes, so a setting it writes lands at once
+    /// instead of on the next refresh, and can ask for a test alert.
+    private func observeAlertSignals() {
+        let center = DistributedNotificationCenter.default()
+        let changed = center.addObserver(forName: AlertSignal.changed, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.reloadAlertSettings() }
+        }
+        let test = center.addObserver(forName: AlertSignal.test, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.sendTestAlert() }
+        }
+        alertObservers = [changed, test]
+    }
+
+    func reloadAlertSettings() {
+        let stored = AlertsConfig.load()
+        guard stored != alertConfig else { return }
+        alertConfig = stored
+        Log.info("alerts: settings changed, \(stored.summary)")
+        evaluateAlerts()
+        onStatesChange?()
+    }
+
+    /// Fires a made-up alert through every channel that is on, so a person or
+    /// an agent can see that it works.
+    func sendTestAlert() {
+        let config = alertConfig
+        guard config.anyChannel else {
+            banner = "Turn on a notification, a popup, the menu bar mark or a shell command before testing."
+            return
+        }
+        let hit = AlertHit.test()
+        Log.info("alert test: \(hit.message) (\(config.summary))")
+        if config.popup { onAlert?([hit]) }
+        if !config.commandText.isEmpty { AlertCommand.run(config.commandText, hit: hit) }
+        guard config.notification else {
+            banner = "Test alert sent."
+            return
+        }
+        AlertNotifications.status { [weak self] status in
+            switch status {
+            case .authorized, .provisional:
+                AlertNotifications.send(hit)
+                self?.banner = "Test alert sent."
+            case .notDetermined:
+                AlertNotifications.request { granted in
+                    if granted { AlertNotifications.send(hit) }
+                    self?.banner = granted
+                        ? "Test alert sent."
+                        : "Notifications are not allowed for Mersu Meter. Allow them in System Settings > Notifications."
+                }
+            default:
+                self?.banner = "Notifications are turned off for Mersu Meter. Allow them in System Settings > Notifications."
+            }
+        }
     }
 
     func refreshNotificationAccess() {

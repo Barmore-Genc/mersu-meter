@@ -55,6 +55,14 @@ struct AlertsConfig: Codable, Equatable, Sendable {
     }
 }
 
+/// Names the CLI and the running app use to reach each other over the
+/// distributed notification center, so the CLI can announce a settings change
+/// or ask for a test alert without waiting for the next refresh.
+enum AlertSignal {
+    static let changed = Notification.Name("dev.bgenc.mersu.meter.alertsChanged")
+    static let test = Notification.Name("dev.bgenc.mersu.meter.testAlert")
+}
+
 enum AlertReason: String, Sendable {
     case highUsage = "high_usage"
     case runningOut = "running_out"
@@ -100,6 +108,22 @@ struct AlertHit: Identifiable, Equatable, Sendable {
 }
 
 extension AlertHit {
+    /// A made-up alert, so the channels can be tried without waiting for a
+    /// window to turn red.
+    static func test(now: Date = Date()) -> AlertHit {
+        AlertHit(
+            provider: "test",
+            providerName: "Meter",
+            window: "test",
+            short: "test",
+            label: "Test alert",
+            used: 0.96,
+            resetsAt: now.addingTimeInterval(3 * 86_400),
+            runsOutIn: 2 * 3600,
+            reason: .runningOut
+        )
+    }
+
     /// Every window that needs attention, the ones Meter colors red.
     static func hits(from states: [ProviderState], now: Date = Date()) -> [AlertHit] {
         var hits: [AlertHit] = []

@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 /// The `mersu-meter` command: reads the same providers the app does, live,
@@ -456,17 +457,25 @@ enum CommandLineTool {
     private static func alert(_ options: Options) -> Int32 {
         var config = AlertsConfig.load()
         let changing = !options.alertArguments.isEmpty
+        var test = false
         if changing {
             do {
-                try applyAlertArguments(options.alertArguments, to: &config)
+                try applyAlertArguments(options.alertArguments, to: &config, test: &test)
             } catch {
                 fail(error.localizedDescription)
                 return 2
             }
             config.save()
             Log.info("cli: alerts set to \(config.summary)")
+            DistributedNotificationCenter.default().postNotificationName(
+                AlertSignal.changed,
+                object: nil,
+                userInfo: nil,
+                deliverImmediately: true
+            )
         }
 
+        if test { return runAlertTest(config) }
         if options.format == .json {
             printJSON(alertJSON(config))
             return 0
@@ -475,7 +484,32 @@ enum CommandLineTool {
         return 0
     }
 
-    private static func applyAlertArguments(_ arguments: [String], to config: inout AlertsConfig) throws {
+    /// Hands the test to the running app, which owns the notifications, the
+    /// popup and the shell command. Nothing is faked here: every channel that
+    /// is on fires exactly as it does for a real alert.
+    private static func runAlertTest(_ config: AlertsConfig) -> Int32 {
+        guard config.anyChannel else {
+            fail("No alert channel is on. Turn one on first: mersu-meter alert notification on")
+            return 2
+        }
+        let own = ProcessInfo.processInfo.processIdentifier
+        let running = NSRunningApplication.runningApplications(withBundleIdentifier: "dev.bgenc.mersu.meter")
+            .contains { $0.processIdentifier != own }
+        guard running else {
+            fail("Mersu Meter is not running. Open it and run the test again.")
+            return 1
+        }
+        DistributedNotificationCenter.default().postNotificationName(
+            AlertSignal.test,
+            object: nil,
+            userInfo: nil,
+            deliverImmediately: true
+        )
+        print("Test alert sent through the running app: \(config.summary).")
+        return 0
+    }
+
+    private static func applyAlertArguments(_ arguments: [String], to config: inout AlertsConfig, test: inout Bool) throws {
         var index = 0
         while index < arguments.count {
             let raw = arguments[index]
@@ -514,6 +548,9 @@ enum CommandLineTool {
                 config.menuBarMark = try flag(try value("mark needs on or off."))
             case "command", "shell":
                 config.command = try value("command needs a shell command, or '' to clear it.")
+            case "test":
+                guard inline == nil else { throw UsageError.message("Use test on its own.") }
+                test = true
             case "repeat":
                 let text = try value("repeat needs a number of minutes, 0 or more.")
                 guard let minutes = Double(text), minutes >= 0 else {
@@ -521,7 +558,7 @@ enum CommandLineTool {
                 }
                 config.repeatMinutes = minutes
             default:
-                throw UsageError.message("Unknown alert setting '\(raw)'. Use notification, popup, mark, command, repeat, on or off.")
+                throw UsageError.message("Unknown alert setting '\(raw)'. Use notification, popup, mark, command, repeat, test, on or off.")
             }
         }
     }
@@ -549,7 +586,7 @@ enum CommandLineTool {
             "  repeat         \(repeatText)",
             "Stored in \(shownPath).",
         ]
-        if changed { lines.append("Meter reads it on its next refresh, within a minute.") }
+        if changed { lines.append("Meter picks this up at once when it is running, otherwise on its next refresh.") }
         return lines.joined(separator: "\n")
     }
 
@@ -863,6 +900,7 @@ enum CommandLineTool {
           mersu-meter alert notification on popup on
           mersu-meter alert command 'terminal-notifier -title "$METER_ALERT_TITLE" -message "$METER_ALERT_BODY"'
           mersu-meter alert repeat 60
+          mersu-meter alert test        fire a test alert through the channels that are on
           mersu-meter alert off         every channel off
 
         ALERTS
@@ -878,10 +916,14 @@ enum CommandLineTool {
             command <shell>       a shell command, or '' to clear it
             repeat <minutes>      how often to remind while a window stays red,
                                   0 for once per window (default)
+            test                  send a made-up alert through every channel
+                                  that is on, to see that it works
             on, off               every channel on, or every channel off
 
-          Settings take effect in the running app on its next refresh, within a
-          minute. They live in alerts.json next to providers.json.
+          Settings reach the running app at once, and always on its next
+          refresh. They live in alerts.json next to providers.json. test needs
+          the app running, because the app owns every channel; it exits 1 when
+          the app is not running and 2 when no channel is on.
 
           The shell command runs once per alerting window with these variables:
 

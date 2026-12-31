@@ -75,7 +75,7 @@ Right-click the menu bar item and choose **Usage Chart…** for the history in a
 - The list on the left ticks which providers and windows to draw, and each keeps its own color.
 - **Per sample** plots every reading. **Per day** plots one point a day: the last reading of the day for *Cumulative*, or what the day used for *Added*.
 - **Cumulative** draws the level each reading reported. **Added** draws a column for how much was used since the reading before it, or during each day, so a reset or a refill adds nothing rather than counting backward. Columns of different windows that fall at the same moment sit side by side.
-- The Y axis is **Linear**, from zero up to the highest value in view, or **Log**, which spreads out values that start near zero. Zero has no place on a log axis, so those points are left out of it.
+- The Y axis is **Full**, from zero up to the highest value in view, or **Focused**, which fits the axis to the range the values themselves cover so small changes show clearly.
 - Hovering draws a crosshair and lists every visible window's value at that moment.
 
 Windows with no cap, like usage credits, are drawn as the money spent instead of a percentage. History holds two weeks of samples, so that is the most the chart can show.
@@ -90,7 +90,8 @@ Settings → Alerts picks what happens:
 - **Popup** opens a small window in the corner of the screen saying which window turned red and why.
 - **Warning mark in the menu bar** puts a warning triangle before the menu bar numbers while any window needs attention, so a red window that is hidden from the menu bar still shows.
 - **Shell command** runs a command once per alerting window, with the alert in its environment and on its standard input.
-- **Remind** sets how often a window that stays red fires again. Zero, the default, is once per window.
+- **Remind** sets how often a window that stays red fires again, from once while it stays red up to every day.
+- **Test** sends a made-up alert through every channel that is on, so you can see that it works before a real window turns red.
 
 The settings live in `~/Library/Application Support/Mersu Meter/alerts.json`:
 
@@ -104,7 +105,7 @@ The settings live in `~/Library/Application Support/Mersu Meter/alerts.json`:
 }
 ```
 
-The app reads the file again on every refresh, so a change made with the CLI takes effect within a minute.
+The app reads the file again on every refresh, and at once when the CLI says it changed, so a change made with the CLI applies straight away.
 
 ### Alert command
 
@@ -226,10 +227,13 @@ The samples live in `~/Library/Application Support/Mersu Meter/history.txt`, CSV
 mersu-meter alert notification on popup on mark on
 mersu-meter alert command 'say "$METER_ALERT_MESSAGE"'
 mersu-meter alert repeat 60
+mersu-meter alert test       # a made-up alert through every channel that is on
 mersu-meter alert off        # every channel off
 ```
 
-`notification`, `popup` and `mark` take `on` or `off`; `command` takes a shell command or `''` to clear it; `repeat` takes minutes, `0` for once per window; `on` and `off` on their own turn every channel on or off, keeping `repeat`. The change is written at once and the running app picks it up on its next refresh, within a minute.
+`notification`, `popup` and `mark` take `on` or `off`; `command` takes a shell command or `''` to clear it; `repeat` takes minutes, `0` for once per window; `on` and `off` on their own turn every channel on or off, keeping `repeat`. The change is written at once and reaches the running app immediately, instead of waiting for its next refresh.
+
+`alert test` asks the running app to send a test alert through the channels that are on, so the notification, the popup and the shell command all fire the way they do for a real alert. It exits `1` when Meter is not running, since the app owns the channels, and `2` when no channel is on. Settings can go in the same call: `mersu-meter alert popup on test`.
 
 ## Updates
 
@@ -313,7 +317,7 @@ Settings → Menu bar lists every provider. The ones above the line show in the 
 
 ### Alerts file
 
-Settings → Alerts writes `~/Library/Application Support/Mersu Meter/alerts.json`, and the app reads it again on every refresh. Its keys are `notification`, `popup`, `menuBarMark`, `command` and `repeatMinutes`. A missing file, or a key missing from it, means the same as `false`, an empty command and a repeat of zero.
+Settings → Alerts writes `~/Library/Application Support/Mersu Meter/alerts.json`, and the app reads it again on every refresh and whenever the CLI announces a change. Its keys are `notification`, `popup`, `menuBarMark`, `command` and `repeatMinutes`. A missing file, or a key missing from it, means the same as `false`, an empty command and a repeat of zero.
 
 ### Custom providers
 
