@@ -92,7 +92,7 @@ struct UsageChartView: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .frame(width: 180)
-                .help("Cumulative shows the level each reading reported. Added shows how much was used since the reading before it, or during each day.")
+                .help("Cumulative shows the level each reading reported. Added draws a column for how much was used since the reading before it, or during each day.")
 
                 Picker("Y axis", selection: $logScale) {
                     Text("Linear").tag(false)
@@ -266,7 +266,8 @@ struct UsageChartView: View {
                     from: derived.from,
                     to: derived.to,
                     axis: axis,
-                    axisUnit: axisUnit
+                    axisUnit: axisUnit,
+                    bars: accumulation == .increments
                 )
             }
         }
@@ -377,6 +378,8 @@ private struct ChartPlot: View {
     let to: Date
     let axis: ChartAxis
     let axisUnit: ChartUnit?
+    /// Columns for usage added since the point before, lines for the level.
+    let bars: Bool
 
     @State private var hover: CGPoint?
 
@@ -485,9 +488,13 @@ private struct ChartPlot: View {
         frame.addLine(to: CGPoint(x: plot.maxX, y: plot.maxY))
         context.stroke(frame, with: .color(Color.primary.opacity(0.22)), lineWidth: 1)
 
-        for item in items {
+        for (index, item) in items.enumerated() {
             let points = item.drawPoints
             guard !points.isEmpty else { continue }
+            if bars {
+                drawBars(item, points: points, plot: plot, span: span, index: index, count: items.count, context: &context)
+                continue
+            }
             var path = Path()
             var started = false
             for point in points {
@@ -537,7 +544,17 @@ private struct ChartPlot: View {
 
         for row in rows {
             guard let position = pointPosition(row.point, plot: plot, span: span) else { continue }
-            let dot = CGRect(x: position.x - 3.5, y: position.y - 3.5, width: 7, height: 7)
+            var center = position.x
+            if bars, let itemIndex = items.firstIndex(where: { $0.id == row.item.id }) {
+                center += barGeometry(
+                    points: row.item.drawPoints,
+                    plot: plot,
+                    span: span,
+                    index: itemIndex,
+                    count: items.count
+                ).offset
+            }
+            let dot = CGRect(x: center - 3.5, y: position.y - 3.5, width: 7, height: 7)
             context.fill(Path(ellipseIn: dot), with: .color(row.item.color))
         }
 
@@ -580,6 +597,62 @@ private struct ChartPlot: View {
                 anchor: .trailing
             )
         }
+    }
+
+    /// One column per point, rising from the bottom of the plot. Columns are
+    /// as wide as the closest pair of points allows and no wider than a comfortable
+    /// block, so a day's column reads as a bar while a minute's readings sit next
+    /// to each other as one filled band.
+    private func drawBars(
+        _ item: ChartItem,
+        points: [ChartPoint],
+        plot: CGRect,
+        span: TimeInterval,
+        index: Int,
+        count: Int,
+        context: inout GraphicsContext
+    ) {
+        let geometry = barGeometry(points: points, plot: plot, span: span, index: index, count: count)
+
+        var path = Path()
+        for point in points {
+            guard let top = yPosition(point.value, in: plot) else { continue }
+            let height = plot.maxY - top
+            guard height > 0.5 else { continue }
+            let center = xPosition(point.at, in: plot, span: span) + geometry.offset
+            path.addRect(CGRect(x: center - geometry.width / 2, y: top, width: geometry.width, height: height))
+        }
+
+        var clipped = context
+        clipped.clip(to: Path { $0.addRect(plot) })
+        clipped.fill(path, with: .color(item.color))
+    }
+
+    /// How wide a column is and how far its series sits from the time it stands
+    /// for. Series share the space a gap leaves between readings, side by side,
+    /// so columns that fall at the same moment do not hide each other.
+    private func barGeometry(
+        points: [ChartPoint],
+        plot: CGRect,
+        span: TimeInterval,
+        index: Int,
+        count: Int
+    ) -> (width: CGFloat, offset: CGFloat) {
+        var gap = CGFloat.greatestFiniteMagnitude
+        if points.count > 1 {
+            var previous = xPosition(points[0].at, in: plot, span: span)
+            for point in points.dropFirst() {
+                let x = xPosition(point.at, in: plot, span: span)
+                let distance = x - previous
+                if distance > 0.5, distance < gap { gap = distance }
+                previous = x
+            }
+        }
+        let series = CGFloat(max(count, 1))
+        let slot: CGFloat = gap.isFinite ? min(max(gap * 0.8, 1.5), 44) : min(8 * series, 44)
+        let width = max(1, slot / series)
+        let offset = (CGFloat(index) - (series - 1) / 2) * width
+        return (width, offset)
     }
 
     private func line(from start: CGPoint, to end: CGPoint) -> Path {

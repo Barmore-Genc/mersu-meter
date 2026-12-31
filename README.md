@@ -74,7 +74,7 @@ Right-click the menu bar item and choose **Usage Chart…** for the history in a
 - **From** and **To** pick the days to show. The chart opens on the last seven days, or on whatever there is when the history is shorter.
 - The list on the left ticks which providers and windows to draw, and each keeps its own color.
 - **Per sample** plots every reading. **Per day** plots one point a day: the last reading of the day for *Cumulative*, or what the day used for *Added*.
-- **Cumulative** is the level each reading reported. **Added** is how much was used since the reading before it, so a reset or a refill adds nothing rather than counting backward.
+- **Cumulative** draws the level each reading reported. **Added** draws a column for how much was used since the reading before it, or during each day, so a reset or a refill adds nothing rather than counting backward. Columns of different windows that fall at the same moment sit side by side.
 - The Y axis is **Linear**, from zero up to the highest value in view, or **Log**, which spreads out values that start near zero. Zero has no place on a log axis, so those points are left out of it.
 - Hovering draws a crosshair and lists every visible window's value at that moment.
 
