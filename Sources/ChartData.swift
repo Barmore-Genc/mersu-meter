@@ -223,19 +223,17 @@ struct ChartAxis: Equatable, Sendable {
         return ChartAxis(min: 0, max: maximum, ticks: ticks(from: 0, through: maximum, step: step))
     }
 
-    /// Only the stretch the values cover, widened to round steps with a little
-    /// air above and below so the lines do not sit on the frame.
-    static func focused(low: Double, high: Double, targetTicks: Int = 5) -> ChartAxis {
+    /// Only the stretch the values cover, rounded out to whole steps. No air is
+    /// added around them, so values close to 100% still end on 100% instead of
+    /// a step above it.
+    static func focused(low: Double, high: Double, targetTicks: Int = 4) -> ChartAxis {
         var low = low
         var high = high
         if high - low < 1e-9 {
             let pad = Swift.max(abs(low) * 0.05, 0.5)
-            low -= pad
+            low = Swift.max(0, low - pad)
             high += pad
         }
-        let air = (high - low) * 0.08
-        low = Swift.max(0, low - air)
-        high += air
         let step = niceStep(span: high - low, targetTicks: targetTicks)
         let minimum = floor(low / step + 1e-9) * step
         var maximum = ceil(high / step - 1e-9) * step
@@ -260,6 +258,9 @@ struct ChartAxis: Equatable, Sendable {
         while tick <= high + step * 1e-6, values.count < 200 {
             values.append(tick)
             tick += step
+        }
+        if let last = values.last, last < high - step * 1e-6 {
+            values.append(high)
         }
         return values
     }

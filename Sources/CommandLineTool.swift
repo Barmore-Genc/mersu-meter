@@ -910,7 +910,7 @@ enum CommandLineTool {
           while it stays red. Each alert setting:
 
             notification on|off   a macOS notification from Meter
-            popup on|off          a window in the corner of the screen
+            popup on|off          a window in the middle of the screen
             mark on|off           a warning mark ahead of the menu bar numbers,
                                   which also shows a window hidden from the bar
             command <shell>       a shell command, or '' to clear it

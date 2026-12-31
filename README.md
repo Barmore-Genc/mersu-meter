@@ -87,11 +87,11 @@ An alert fires when a window turns red: 90% or more used, or the average rate si
 Settings → Alerts picks what happens:
 
 - **Notification** sends a macOS notification with a sound. The first time it is on, macOS asks whether Meter may send notifications.
-- **Popup** opens a small window in the corner of the screen saying which window turned red and why.
+- **Popup** opens a small window in the middle of the screen saying which window turned red and why.
 - **Warning mark in the menu bar** puts a warning triangle before the menu bar numbers while any window needs attention, so a red window that is hidden from the menu bar still shows.
 - **Shell command** runs a command once per alerting window, with the alert in its environment and on its standard input.
 - **Remind** sets how often a window that stays red fires again, from once while it stays red up to every day.
-- **Test** sends a made-up alert through every channel that is on, so you can see that it works before a real window turns red.
+- **Test** sends a made-up alert through every channel that is on: the notification, the popup, the shell command, and the warning mark, which shows in the menu bar for a few seconds.
 
 The settings live in `~/Library/Application Support/Mersu Meter/alerts.json`:
 

@@ -133,6 +133,10 @@ final class Store: ObservableObject {
     /// does not fire on every read.
     private var alertEpisodes: [String: Date] = [:]
     private var alertObservers: [NSObjectProtocol] = []
+    /// While a test alert is showing, the menu bar mark is on even if no window
+    /// is red.
+    private var testMarkUntil: Date?
+    private var testMarkTask: Task<Void, Never>?
     /// When a window's used share last moved, which is how the meter knows someone
     /// is working and worth watching closely.
     private var lastChange: Date?
@@ -545,8 +549,13 @@ final class Store: ObservableObject {
     // MARK: - Alerts
 
     /// True while the menu bar should show the warning mark ahead of its
-    /// numbers, so a red window that is hidden from the menu bar still shows.
-    var alertMark: Bool { alertConfig.menuBarMark && !alertHits.isEmpty }
+    /// numbers, so a red window that is hidden from the menu bar still shows,
+    /// and for a few seconds after a test alert.
+    var alertMark: Bool {
+        guard alertConfig.menuBarMark else { return false }
+        if !alertHits.isEmpty { return true }
+        return (testMarkUntil ?? .distantPast) > Date()
+    }
 
     func updateAlerts(_ change: (inout AlertsConfig) -> Void) {
         var updated = alertConfig
@@ -589,27 +598,54 @@ final class Store: ObservableObject {
         }
         let hit = AlertHit.test()
         Log.info("alert test: \(hit.message) (\(config.summary))")
-        if config.popup { onAlert?([hit]) }
-        if !config.commandText.isEmpty { AlertCommand.run(config.commandText, hit: hit) }
+
+        var fired: [String] = []
+        if config.popup {
+            onAlert?([hit])
+            fired.append("popup")
+        }
+        if config.menuBarMark {
+            flashAlertMark()
+            fired.append("menu bar mark")
+        }
+        if !config.commandText.isEmpty {
+            AlertCommand.run(config.commandText, hit: hit)
+            fired.append("command")
+        }
+
         guard config.notification else {
-            banner = "Test alert sent."
+            banner = "Test alert sent: \(fired.joined(separator: ", "))."
             return
         }
         AlertNotifications.status { [weak self] status in
             switch status {
             case .authorized, .provisional:
                 AlertNotifications.send(hit)
-                self?.banner = "Test alert sent."
+                self?.banner = "Test alert sent: \((fired + ["notification"]).joined(separator: ", "))."
             case .notDetermined:
                 AlertNotifications.request { granted in
                     if granted { AlertNotifications.send(hit) }
                     self?.banner = granted
-                        ? "Test alert sent."
+                        ? "Test alert sent: \((fired + ["notification"]).joined(separator: ", "))."
                         : "Notifications are not allowed for Mersu Meter. Allow them in System Settings > Notifications."
                 }
             default:
                 self?.banner = "Notifications are turned off for Mersu Meter. Allow them in System Settings > Notifications."
             }
+        }
+    }
+
+    /// Shows the menu bar mark for a few seconds, so a test of the mark can be
+    /// seen without a window actually being red.
+    private func flashAlertMark() {
+        testMarkUntil = Date().addingTimeInterval(8)
+        onStatesChange?()
+        testMarkTask?.cancel()
+        testMarkTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 8 * 1_000_000_000)
+            guard !Task.isCancelled else { return }
+            self?.testMarkUntil = nil
+            self?.onStatesChange?()
         }
     }
 

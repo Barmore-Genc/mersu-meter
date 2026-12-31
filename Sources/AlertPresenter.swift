@@ -56,8 +56,8 @@ final class AlertNotificationDelegate: NSObject, UNUserNotificationCenterDelegat
     }
 }
 
-/// The popup an alert can raise: a small floating window in the corner saying
-/// which window turned red and why.
+/// The popup an alert can raise: a small floating window in the middle of the
+/// screen saying which window turned red and why.
 @MainActor
 final class AlertWindowController {
     private var window: NSWindow?
@@ -77,6 +77,11 @@ final class AlertWindowController {
         }
 
         let controller = NSHostingController(rootView: view)
+        // The hosting controller only knows its size after a layout pass, so
+        // laying it out first keeps the window from being placed by a size it
+        // is about to grow out of.
+        controller.view.layoutSubtreeIfNeeded()
+        let fitting = controller.view.fittingSize
         let created = NSWindow(contentViewController: controller)
         created.title = "Mersu Meter Alert"
         created.styleMask = [.titled, .closable]
@@ -86,23 +91,36 @@ final class AlertWindowController {
         created.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         hosting = controller
         window = created
-
-        if let screen = NSScreen.main {
-            let visible = screen.visibleFrame
-            let size = created.frame.size
-            created.setFrameOrigin(NSPoint(
-                x: visible.maxX - size.width - 16,
-                y: visible.maxY - size.height - 16
-            ))
-        } else {
-            created.center()
+        if fitting.width > 1, fitting.height > 1 {
+            created.setContentSize(fitting)
         }
+
+        position(created)
         NSApp.activate(ignoringOtherApps: true)
         created.makeKeyAndOrderFront(nil)
+        // SwiftUI can still settle its height after the window is on screen,
+        // so the corner it sits in is settled once more with the real size.
+        DispatchQueue.main.async { [weak self] in
+            self?.position(created)
+        }
+        Log.info("alert popup: \(hits.count) alert\(hits.count == 1 ? "" : "s") in \(created.frame)")
     }
 
     func close() {
         window?.orderOut(nil)
+    }
+
+    private func position(_ window: NSWindow) {
+        guard let screen = NSScreen.main ?? NSScreen.screens.first else {
+            window.center()
+            return
+        }
+        let visible = screen.visibleFrame
+        let size = window.frame.size
+        window.setFrameOrigin(NSPoint(
+            x: visible.midX - size.width / 2,
+            y: visible.midY - size.height / 2
+        ))
     }
 }
 
