@@ -64,6 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Log.launch()
+        TokenStore.prefetch()
         NSApp.mainMenu = Self.mainMenu()
         UNUserNotificationCenter.current().delegate = notificationDelegate
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)

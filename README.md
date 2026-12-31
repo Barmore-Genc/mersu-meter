@@ -142,7 +142,7 @@ Standard input carries the same alert as JSON:
 open "build/Mersu Meter.app"
 ```
 
-The bundle is ad-hoc signed, which is enough for login items and Keychain items on this machine. GitHub Actions builds the same way and verifies the bundle signature on every push to `main` and pull request (`.github/workflows/ci.yml`).
+The bundle is ad-hoc signed, which is enough for login items and Keychain items on this machine. GitHub Actions builds the same way and verifies the bundle signature on every push to `main` and pull request (`.github/workflows/ci.yml`). Because an ad-hoc signature changes with every build, macOS asks for Keychain access again after each rebuild; a development build loads all stored keys once at startup and keeps them in memory for that run. Release builds are signed with a Developer ID and read a key from the Keychain only when a provider needs it.
 
 The app icon is `Resources/AppIcon.icns`, which `build.sh` copies into the bundle under the name `Info.plist` gives in `CFBundleIconFile`. It is drawn from `Resources/MersuMeter.svg`; `scripts/make-icon.sh` regenerates the icns from that SVG with `rsvg-convert` and ImageMagick, which only that script needs.
 
